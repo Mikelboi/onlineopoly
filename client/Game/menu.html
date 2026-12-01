@@ -133,6 +133,67 @@
         #menu-music-toggle:hover {
             background-color: #176b2a;
         }
+
+        .board-theme-picker {
+            margin-top: 18px;
+        }
+
+        .board-theme-picker label {
+            display: block;
+            margin-bottom: 6px;
+            font-weight: bold;
+        }
+
+        .board-theme-picker #board-theme-select {
+            width: 100%;
+            margin-top: 0;
+            padding: 10px;
+            border: 2px solid #356b43;
+            border-radius: 6px;
+            background-color: #fff;
+            color: #222;
+            font: inherit;
+            text-align: left;
+        }
+
+        .board-theme-picker #board-theme-select:hover {
+            background-color: #f3f3f3;
+            color: #222;
+        }
+
+        #board-theme-options {
+            position: fixed;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            padding: 6px;
+            box-sizing: border-box;
+            overflow-y: auto;
+            border: 2px solid #356b43;
+            border-radius: 8px;
+            background: #fff;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+
+        #board-theme-options[hidden] {
+            display: none;
+        }
+
+        #board-theme-options button {
+            width: 100%;
+            margin: 0;
+            padding: 9px 10px;
+            background: #fff;
+            color: #222;
+            text-align: left;
+        }
+
+        #board-theme-options button:hover,
+        #board-theme-options button[aria-pressed="true"] {
+            background: #e7f3e8;
+            color: #222;
+        }
     </style>
 </head>
 
@@ -171,10 +232,61 @@
         <button id="menu-music-toggle" type="button" aria-pressed="false">
             Music: Off
         </button>
+        <div class="board-theme-picker">
+            <label id="board-theme-label" for="board-theme-select">
+                Board Theme
+            </label>
+            <button
+                id="board-theme-select"
+                type="button"
+                aria-haspopup="true"
+                aria-expanded="false"
+                aria-controls="board-theme-options"
+            >
+                Classic
+            </button>
+        </div>
 
         <p id="message" role="status"></p>
-        
     </main>
+
+    <div
+        id="board-theme-options"
+        role="group"
+        aria-labelledby="board-theme-label"
+        hidden
+    >
+        <button type="button" data-board-theme="classic" aria-pressed="false">
+            Classic
+        </button>
+        <button type="button" data-board-theme="ocean" aria-pressed="false">
+            Ocean
+        </button>
+        <button type="button" data-board-theme="sunset" aria-pressed="false">
+            Sunset
+        </button>
+        <button type="button" data-board-theme="tropical" aria-pressed="false">
+            Tropical
+        </button>
+        <button type="button" data-board-theme="usa" aria-pressed="false">
+            USA
+        </button>
+        <button type="button" data-board-theme="winter" aria-pressed="false">
+            Winter
+        </button>
+        <button type="button" data-board-theme="wooden" aria-pressed="false">
+            Wooden
+        </button>
+        <button type="button" data-board-theme="weird" aria-pressed="false">
+            Weird
+        </button>
+        <button type="button" data-board-theme="black-white" aria-pressed="false">
+            Black &amp; White
+        </button>
+        <button type="button" data-board-theme="thanos" aria-pressed="false">
+            Thanos
+        </button>
+    </div>
 
     <script>
         const message = document.getElementById('message');
@@ -182,6 +294,112 @@
         const menuAvatarButton = document.getElementById('player-avatar');
         const menuAvatarImage = document.getElementById('menu-avatar-image');
         const defaultAvatarIcon = document.getElementById('default-avatar-icon');
+
+        const boardThemeSelect =
+            document.getElementById('board-theme-select');
+        const boardThemeOptionsMenu =
+            document.getElementById('board-theme-options');
+        const menuBox = document.querySelector('.menu-box');
+        const savedBoardTheme =
+            localStorage.getItem('onlineopoly-board-theme');
+        const availableBoardThemes = [
+            'classic',
+            'ocean',
+            'sunset',
+            'tropical',
+            'usa',
+            'winter',
+            'wooden',
+            'weird',
+            'black-white',
+            'thanos'
+        ];
+
+        const selectedBoardTheme =
+            availableBoardThemes.includes(savedBoardTheme)
+                ? savedBoardTheme
+                : 'classic';
+        const selectedThemeButton = boardThemeOptionsMenu.querySelector(
+            `[data-board-theme="${selectedBoardTheme}"]`
+        );
+
+        boardThemeSelect.textContent = selectedThemeButton.textContent.trim();
+        selectedThemeButton.setAttribute('aria-pressed', 'true');
+
+        function positionBoardThemeOptions() {
+            const menuBounds = menuBox.getBoundingClientRect();
+            const optionsTop = menuBounds.bottom + 8;
+            const spaceBelowMenu = window.innerHeight - optionsTop - 12;
+
+            boardThemeOptionsMenu.style.top = `${optionsTop}px`;
+            boardThemeOptionsMenu.style.left = `${menuBounds.left}px`;
+            boardThemeOptionsMenu.style.width = `${menuBounds.width}px`;
+            boardThemeOptionsMenu.style.maxHeight =
+                `${Math.max(100, Math.min(360, spaceBelowMenu))}px`;
+        }
+
+        function closeBoardThemeOptions() {
+            boardThemeOptionsMenu.hidden = true;
+            boardThemeSelect.setAttribute('aria-expanded', 'false');
+        }
+
+        boardThemeSelect.addEventListener('click', () => {
+            if (boardThemeOptionsMenu.hidden) {
+                positionBoardThemeOptions();
+                boardThemeOptionsMenu.hidden = false;
+                boardThemeSelect.setAttribute('aria-expanded', 'true');
+            } else {
+                closeBoardThemeOptions();
+            }
+        });
+
+        boardThemeOptionsMenu.addEventListener('click', event => {
+            const themeButton = event.target.closest('[data-board-theme]');
+
+            if (!themeButton) {
+                return;
+            }
+
+            localStorage.setItem(
+                'onlineopoly-board-theme',
+                themeButton.dataset.boardTheme
+            );
+
+            boardThemeSelect.textContent = themeButton.textContent.trim();
+
+            boardThemeOptionsMenu
+                .querySelectorAll('[data-board-theme]')
+                .forEach(option => {
+                    option.setAttribute(
+                        'aria-pressed',
+                        String(option === themeButton)
+                    );
+                });
+
+            closeBoardThemeOptions();
+        });
+
+        document.addEventListener('click', event => {
+            if (
+                event.target !== boardThemeSelect &&
+                !boardThemeOptionsMenu.contains(event.target)
+            ) {
+                closeBoardThemeOptions();
+            }
+        });
+
+        document.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !boardThemeOptionsMenu.hidden) {
+                closeBoardThemeOptions();
+                boardThemeSelect.focus();
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            if (!boardThemeOptionsMenu.hidden) {
+                positionBoardThemeOptions();
+            }
+        });
 
         async function loadUsername() {
             try {

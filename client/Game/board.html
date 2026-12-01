@@ -6,6 +6,96 @@
     <title>Onlineopoly - Game Board</title>
 
     <style>
+        :root {
+            --page-background: #c2eccd;
+            --board-space-background: #FFEBCD;
+            --board-corner-background: #fafdfa;
+            --board-center-background: #d8f0dc;
+            --board-grid-line: #000;
+            --board-logo-color: #fca37c;
+        }
+
+        :root[data-board-theme="ocean"] {
+            --page-background: #b8dce5;
+            --board-space-background: #eaf6f4;
+            --board-corner-background: #d6e9ec;
+            --board-center-background: #b6d8d6;
+            --board-grid-line: #264653;
+            --board-logo-color: #e76f51;
+        }
+
+        :root[data-board-theme="sunset"] {
+            --page-background: #f3c7a6;
+            --board-space-background: #fff0d8;
+            --board-corner-background: #f8dcc6;
+            --board-center-background: #f3bca7;
+            --board-grid-line: #5b3a3a;
+            --board-logo-color: #7b2f46;
+        }
+
+        :root[data-board-theme="tropical"] {
+            --page-background: #77e7a2;
+            --board-space-background: #fff1c2;
+            --board-corner-background: #d8f0c8;
+            --board-center-background: #9ae7c7;
+            --board-grid-line: #145a32;
+            --board-logo-color: #e76f35;
+        }
+
+        :root[data-board-theme="usa"] {
+            --page-background: #e0e0e0;
+            --board-space-background: #fff8ef;
+            --board-corner-background: #abc7f1;
+            --board-center-background: #8fbaf7;
+            --board-grid-line: #1f3d6d;
+            --board-logo-color: #f52b43;
+        }
+
+        :root[data-board-theme="winter"] {
+            --page-background: #dcebf6;
+            --board-space-background: #f5fbff;
+            --board-corner-background: #d4e9f6;
+            --board-center-background: #c6e3f3;
+            --board-grid-line: #35546b;
+            --board-logo-color: #4d8fb8;
+        }
+
+        :root[data-board-theme="wooden"] {
+            --page-background: #a97c50;
+            --board-space-background: #eed7ad;
+            --board-corner-background: #d9bd8d;
+            --board-center-background: #b9875c;
+            --board-grid-line: #54351f;
+            --board-logo-color: #f4d19b;
+        }
+
+        :root[data-board-theme="weird"] {
+            --page-background: #d9b4ff;
+            --board-space-background: #f6ff8f;
+            --board-corner-background: #ff7ac6;
+            --board-center-background: #00e6c3;
+            --board-grid-line: #ff4d00;
+            --board-logo-color: #2d00ff;
+        }
+
+        :root[data-board-theme="black-white"] {
+            --page-background: #fafafa;
+            --board-space-background: #ffffff;
+            --board-corner-background: #c9c9c9;
+            --board-center-background: #a8a8a8;
+            --board-grid-line: #292929;
+            --board-logo-color: #1a1a1a;
+        }
+
+        :root[data-board-theme="thanos"] {
+            --page-background: #32104f;
+            --board-space-background: #f2e3c5;
+            --board-corner-background: #d8c3ed;
+            --board-center-background: #5b2a83;
+            --board-grid-line: #1c0a2b;
+            --board-logo-color: #f2c94c;
+        }
+
         /* ========================================
            1. PAGE LAYOUT
         ======================================== */
@@ -25,7 +115,7 @@
             font-family: 'Franklin Gothic Medium',
                 'Arial Narrow', Arial, sans-serif;
             color: #222;
-            background-color: #c2eccd;
+            background-color: var(--page-background);
         }
 
         h1 {
@@ -84,6 +174,64 @@
             font-weight: bold;
             white-space: nowrap;
             cursor: pointer;
+        }
+
+        #game-chat {
+            position: absolute;
+            top: 50%;
+            right: calc(100% + 36px);
+            z-index: 25;
+            display: flex;
+            flex-direction: column;
+            width: min(280px, 34%);
+            max-height: 38%;
+            transform: translateY(-50%);
+            padding: 12px;
+            border: 2px solid #173a24;
+            border-radius: 10px;
+            background: #fff;
+            color: #222;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+
+        #game-chat[hidden] {
+            display: none;
+        }
+
+        #game-chat h2 {
+            margin: 0 0 8px;
+            font-size: 18px;
+        }
+
+        #game-chat-messages {
+            list-style: none;
+            min-height: 70px;
+            max-height: 150px;
+            margin: 0 0 8px;
+            padding: 8px;
+            overflow-y: auto;
+            background: #f4f4f4;
+        }
+
+        #game-chat-form {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) auto;
+            gap: 6px;
+        }
+
+        #game-chat-form label {
+            grid-column: 1 / -1;
+        }
+
+        #game-chat-input {
+            min-width: 0;
+            padding: 7px;
+        }
+
+        #game-chat-form button {
+            width: auto;
+            margin: 0;
+            padding: 7px 10px;
         }
 
         #back-to-menu-button {
@@ -377,8 +525,8 @@
             margin: 15px auto 0;
 
             gap: 2px; /* This creates the divider lines between tiles */
-            border: 2px solid black;
-            background-color: black; /* Changed to black so the gaps act as dark borders */
+            border: 2px solid var(--board-grid-line);
+            background-color: var(--board-grid-line); /* The gaps form the board dividers. */
             box-sizing: border-box;
         }
 
@@ -402,7 +550,7 @@
             box-sizing: border-box;
             overflow: hidden;
             padding: 4px;
-            background-color: #FFEBCD; /* Gives tiles their distinct background to reveal dividers */
+            background-color: var(--board-space-background); /* Shows the dividers between tiles. */
         }
 
         .bottom-space {
@@ -451,7 +599,7 @@
             display: flex;
             justify-content: center;
             align-items: center;
-            background-color: #fafdfa;
+            background-color: var(--board-corner-background);
         }
 
         .board-space.image-only-space,
@@ -849,14 +997,14 @@
             align-items: center;
             justify-content: center;
 
-            background-color: #d8f0dc; /* Original green background for the game center canvas */
+            background-color: var(--board-center-background);
             position: relative;
         }
 
         .center-logo {
             font-size: clamp(38px, 5vw, 64px);
             font-weight: 900;
-            color: #fca37c;
+            color: var(--board-logo-color);
             text-transform: uppercase;
             letter-spacing: 2px;
             transform: translateY(-8px) rotate(-35deg);
@@ -1875,7 +2023,7 @@
             }
 
             .board-center h2.center-logo {
-                color: #e2a286 !important;
+                color: var(--board-logo-color) !important;
             }
 
 
@@ -1940,6 +2088,27 @@
                     Sound Effects: On
                 </button>
             </div>
+
+            <section id="game-chat" aria-label="Game chat" hidden>
+                <h2>Game Chat</h2>
+
+                <ul
+                    id="game-chat-messages"
+                    role="log"
+                    aria-live="polite"
+                ></ul>
+
+                <form id="game-chat-form">
+                    <label for="game-chat-input">Message</label>
+                    <input
+                        id="game-chat-input"
+                        type="text"
+                        maxlength="300"
+                        autocomplete="off"
+                    >
+                    <button type="submit">Send</button>
+                </form>
+            </section>
             <div class="board-center">
                 <h2 class="center-logo">ONLINEOPOLY</h2>
                 <div class="card-deck-spots" aria-label="Card deck spaces">
@@ -2140,8 +2309,37 @@
     <script src="/socket.io/socket.io.js"></script>
 
 <script>
+    const savedBoardTheme =
+        localStorage.getItem('onlineopoly-board-theme');
+    const boardThemeOptions = [
+        'classic',
+        'ocean',
+        'sunset',
+        'tropical',
+        'usa',
+        'winter',
+        'wooden',
+        'weird',
+        'black-white',
+        'thanos'
+    ];
+
+    document.documentElement.dataset.boardTheme =
+        boardThemeOptions.includes(savedBoardTheme)
+            ? savedBoardTheme
+            : 'classic';
+
     const localGameMode =
         new URLSearchParams(window.location.search).get('mode') === 'local';
+
+    const gameChat = document.getElementById('game-chat');
+
+    const gameChatMessages =
+        document.getElementById('game-chat-messages');
+
+    if (!localGameMode) {
+        gameChat.hidden = false;
+    }
     const TOKEN_IMAGES = {
         top_hat: '/Game/sprites/Hat.png',
         race_car: '/Game/sprites/Car.png',
@@ -2621,6 +2819,57 @@
 
     const params = new URLSearchParams(window.location.search);
     const gameId = params.get('gameId') || document.body.dataset.gameId;
+
+    const gameChatForm = document.getElementById('game-chat-form');
+    const gameChatInput = document.getElementById('game-chat-input');
+
+    if (!localGameMode) {
+        gameChatForm.addEventListener('submit', event => {
+            event.preventDefault();
+
+            const text = gameChatInput.value.trim();
+
+            if (!text || !gameId) {
+                return;
+            }
+
+            socket.emit('send-chat-message', {
+                gameId,
+                text
+            });
+
+            gameChatInput.value = '';
+        });
+    }
+
+    if (!localGameMode) {
+        socket.on('chat-message', data => {
+            if (
+                !data ||
+                Number(data.gameId) !== Number(gameId) ||
+                typeof data.username !== 'string' ||
+                typeof data.text !== 'string'
+            ) {
+                return;
+            }
+
+            const messageItem = document.createElement('li');
+            const username = document.createElement('strong');
+            const messageText = document.createElement('span');
+
+            username.textContent = `${data.username}: `;
+            messageText.textContent = data.text;
+
+            messageItem.append(username, messageText);
+            gameChatMessages.append(messageItem);
+
+            while (gameChatMessages.children.length > 50) {
+                gameChatMessages.firstElementChild.remove();
+            }
+
+            gameChatMessages.scrollTop = gameChatMessages.scrollHeight;
+        });
+    }
 
     socket.on('connect', () => {
         console.log('Socket connected:', socket.id);
@@ -4024,6 +4273,10 @@ async function endTurn() {
 
    document.getElementById('game-board').addEventListener('click', (event) => {
     if (event.target.closest('#audio-controls')) {
+        return;
+    }
+
+    if (event.target.closest('#game-chat')) {
         return;
     }
 

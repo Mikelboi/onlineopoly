@@ -100,6 +100,51 @@ io.on('connection', (socket) => {
         );
     });
 
+    socket.on('send-chat-message', data => {
+        if (
+            !data ||
+            !Number.isSafeInteger(Number(data.gameId)) ||
+            Number(data.gameId) <= 0 ||
+            typeof data.text !== 'string'
+        ) {
+            return;
+        }
+
+        const gameId = Number(data.gameId);
+        const text = data.text.trim();
+
+        if (text.length === 0 || text.length > 300) {
+            return;
+        }
+
+        db.query(
+            `SELECT Player.player_id
+             FROM Player
+             JOIN Game ON Game.game_id = Player.game_id
+             WHERE Player.user_id = ?
+               AND Player.game_id = ?
+               AND Game.game_mode <> 'local'
+               AND Game.game_status = 'in_progress'`,
+            [socket.data.userId, gameId],
+            (err, players) => {
+                if (err) {
+                    console.error('Verify chat sender error:', err);
+                    return;
+                }
+
+                if (players.length === 0) {
+                    return;
+                }
+
+                io.to(`game:${gameId}`).emit('chat-message', {
+                    gameId,
+                    username: socket.data.username,
+                    text
+                });
+            }
+        );
+    });
+
     socket.on('tokenSelected', (data) => {
         if (!data || !Number.isSafeInteger(Number(data.gameId))) {
             return;
