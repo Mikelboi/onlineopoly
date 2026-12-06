@@ -14,6 +14,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                 Game.player_count,
                 Game.game_status,
                 Game.saved_at,
+                Game.roll_for_first_turn,
                 CurrentPlayer.player_name AS current_player_name
              FROM Game
              LEFT JOIN Player AS CurrentPlayer
@@ -125,6 +126,8 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         }
 
         readJsonBody(req, res, requestData => {
+            const doubleGoSalary = requestData.doubleGoSalary === true ? 1 : 0;
+            const rollForFirstTurn = requestData.rollForFirstTurn === true ? 1 : 0;
             const requestedPlayers = requestData.players;
             const allowedTokens = new Set([
                 'top_hat', 'race_car', 'dog', 'battleship', 'thimble',
@@ -208,9 +211,15 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                     try {
                         const gameResult = await query(
                             `INSERT INTO Game
-                                (game_status, game_mode, player_count, host_user_id)
-                             VALUES ('waiting', 'local', ?, ?)`,
-                            [normalizedNames.length, session.userId]
+                                (game_status, game_mode, player_count, host_user_id,
+                                 double_go_salary, roll_for_first_turn)
+                             VALUES ('waiting', 'local', ?, ?, ?, ?)`,
+                            [
+                                normalizedNames.length,
+                                session.userId,
+                                doubleGoSalary,
+                                rollForFirstTurn
+                            ]
                         );
                         const gameId = Number(gameResult.insertId);
 
@@ -240,6 +249,8 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                             throw new Error('Could not determine the first local player.');
                         }
                         const firstPlayerId = Number(firstPlayers[0].player_id);
+                        const initialCurrentPlayerId =
+                            rollForFirstTurn === 1 ? null : firstPlayerId;
 
                         await query(
                             `UPDATE Game
@@ -247,7 +258,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                  current_player_id = ?,
                                  gamestarted_at = CURRENT_TIMESTAMP
                              WHERE game_id = ?`,
-                            [firstPlayerId, gameId]
+                            [initialCurrentPlayerId, gameId]
                         );
 
                         await new Promise((resolve, reject) => {
@@ -293,14 +304,14 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         db.query(
             `SELECT
                  (
-                     SELECT COUNT(*)
+                     SELECT COUNT(DISTINCT g.game_id)
                      FROM Player AS p
                      JOIN Game AS g ON g.game_id = p.game_id
                      WHERE p.user_id = ?
                        AND g.gamestarted_at IS NOT NULL
                  ) AS games_played,
                  (
-                     SELECT COUNT(*)
+                     SELECT COUNT(DISTINCT g.game_id)
                      FROM Player AS p
                      JOIN Game AS g ON g.game_id = p.game_id
                      WHERE p.user_id = ?
@@ -357,18 +368,84 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                     return;
                 }
 
-                sendJson(res, 200, {
-                    playerName: session.username,
-                    stats: rows[0] || {
-                        games_played: 0,
-                        games_won: 0,
-                        most_picked_piece: null,
-                        total_money_earned: 0,
-                        houses_bought: 0,
-                        hotels_bought: 0,
-                        times_jailed: 0
+                const stats = rows[0] || {
+                    games_played: 0,
+                    games_won: 0,
+                    most_picked_piece: null,
+                    total_money_earned: 0,
+                    houses_bought: 0,
+                    hotels_bought: 0,
+                    times_jailed: 0
+                };
+
+                db.query(
+                    `SELECT
+                         game.game_id,
+                         game.gamestarted_at,
+                         game.game_mode,
+                         game.player_count,
+                         CASE
+                             WHEN game.game_mode = 'local'
+                                 THEN 'Completed'
+                             WHEN EXISTS (
+                                 SELECT 1
+                                 FROM Player AS winner
+                                 WHERE winner.player_id = game.current_player_id
+                                   AND winner.game_id = game.game_id
+                                   AND winner.user_id = ?
+                             ) THEN 'Won'
+                             ELSE 'Lost'
+                         END AS result,
+                         (
+                             SELECT winner.player_name
+                             FROM Player AS winner
+                             WHERE winner.player_id = game.current_player_id
+                               AND winner.game_id = game.game_id
+                             LIMIT 1
+                         ) AS winner_name,
+                         (
+                             SELECT GROUP_CONCAT(
+                                 participant.player_name
+                                 ORDER BY participant.player_id
+                                 SEPARATOR ', '
+                             )
+                             FROM Player AS participant
+                             WHERE participant.game_id = game.game_id
+                         ) AS players
+                     FROM Game AS game
+                     WHERE game.gamestarted_at IS NOT NULL
+                       AND game.game_status = 'completed'
+                       AND EXISTS (
+                           SELECT 1
+                           FROM Player AS mine
+                           WHERE mine.game_id = game.game_id
+                             AND mine.user_id = ?
+                       )
+                     ORDER BY game.gamestarted_at DESC, game.game_id DESC
+                     LIMIT 20`,
+                    [userId, userId],
+                    (historyErr, historyRows) => {
+                        if (historyErr) {
+                            console.error(
+                                'Load game history error:',
+                                historyErr
+                            );
+                            sendJson(res, 200, {
+                                playerName: session.username,
+                                stats,
+                                history: [],
+                                historyError: 'Could not load game history.'
+                            });
+                            return;
+                        }
+
+                        sendJson(res, 200, {
+                            playerName: session.username,
+                            stats,
+                            history: historyRows
+                        });
                     }
-                });
+                );
             }
         );
 
@@ -386,67 +463,103 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
             return true;
         }
 
-        db.query(
-            `INSERT INTO Game
-                (game_status, player_count, host_user_id)
-             VALUES ('waiting', 1, ?)`,
-            [session.userId],
-            (err, result) => {
-                if (err) {
-                    console.error('Create game error:', err);
-                    sendJson(res, 500, {
-                        message: 'Could not create the game.'
-                    });
-                    return;
-                }
+        readJsonBody(req, res, requestData => {
+            const doubleGoSalary =
+                requestData.doubleGoSalary === true ? 1 : 0;
+            const rollForFirstTurn =
+                requestData.rollForFirstTurn === true ? 1 : 0;
+            const useHostBoardTheme =
+                requestData.useHostBoardTheme === undefined
+                    ? 1
+                    : requestData.useHostBoardTheme === true ? 1 : 0;
 
-                const gameId = result.insertId;
+            const allowedBoardThemes = new Set([
+                'classic',
+                'ocean',
+                'sunset',
+                'tropical',
+                'usa',
+                'winter',
+                'wooden',
+                'weird',
+                'black-white',
+                'thanos'
+            ]);
 
-                db.query(
-                    `INSERT INTO Player
-                        (player_name, user_id, game_id, token_type)
-                     VALUES (?, ?, ?, ?)`,
-                    [
-                        session.username,
-                        session.userId,
-                        gameId,
-                        'top_hat'
-                    ],
-                    playerErr => {
-                        if (playerErr) {
-                            console.error(
-                                'Add host to game error:',
-                                playerErr
-                            );
+            const boardTheme = allowedBoardThemes.has(requestData.boardTheme)
+                ? requestData.boardTheme
+                : 'classic';
 
-                            db.query(
-                                'DELETE FROM Game WHERE game_id = ?',
-                                [gameId],
-                                deleteErr => {
-                                    if (deleteErr) {
-                                        console.error(
-                                            'Game cleanup error:',
-                                            deleteErr
-                                        );
-                                    }
-
-                                    sendJson(res, 500, {
-                                        message:
-                                            'Game was created, but the host could not be added.'
-                                    });
-                                }
-                            );
-                            return;
-                        }
-
-                        sendJson(res, 201, {
-                            message: 'Game created successfully!',
-                            gameId
+            db.query(
+                `INSERT INTO Game
+                    (game_status, player_count, host_user_id,
+                     double_go_salary, roll_for_first_turn,
+                     use_host_board_theme, board_theme)
+                 VALUES ('waiting', 1, ?, ?, ?, ?, ?)`,
+                [
+                    session.userId,
+                    doubleGoSalary,
+                    rollForFirstTurn,
+                    useHostBoardTheme,
+                    boardTheme
+                ],
+                (err, result) => {
+                    if (err) {
+                        console.error('Create game error:', err);
+                        sendJson(res, 500, {
+                            message: 'Could not create the game.'
                         });
+                        return;
                     }
-                );
-            }
-        );
+
+                    const gameId = result.insertId;
+
+                    db.query(
+                        `INSERT INTO Player
+                            (player_name, user_id, game_id, token_type)
+                         VALUES (?, ?, ?, ?)`,
+                        [
+                            session.username,
+                            session.userId,
+                            gameId,
+                            'top_hat'
+                        ],
+                        playerErr => {
+                            if (playerErr) {
+                                console.error(
+                                    'Add host to game error:',
+                                    playerErr
+                                );
+
+                                db.query(
+                                    'DELETE FROM Game WHERE game_id = ?',
+                                    [gameId],
+                                    deleteErr => {
+                                        if (deleteErr) {
+                                            console.error(
+                                                'Game cleanup error:',
+                                                deleteErr
+                                            );
+                                        }
+
+                                        sendJson(res, 500, {
+                                            message:
+                                                'Game was created, but the host could not be added.'
+                                        });
+                                    }
+                                );
+                                return;
+                            }
+
+                            sendJson(res, 201, {
+                                message: 'Game created successfully!',
+                                gameId
+                            });
+                        }
+                    );
+                }
+            );
+        });
 
         return true;
     }
@@ -609,6 +722,105 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         return true;
     }
 
+    // UPDATE ONLINE GAME RULES (HOST ONLY, BEFORE START)
+    if (req.method === 'POST' && route === '/games/update-rules') {
+        const session = getSession(req);
+
+        if (!session) {
+            sendJson(res, 401, { message: 'Please log in before changing game rules.' });
+            return true;
+        }
+
+        readJsonBody(req, res, requestData => {
+            const gameId = Number(requestData.gameId);
+            const booleanFields = [
+                'doubleGoSalary',
+                'rollForFirstTurn',
+                'useHostBoardTheme'
+            ];
+            const allowedBoardThemes = new Set([
+                'classic', 'ocean', 'sunset', 'tropical', 'usa',
+                'winter', 'wooden', 'weird', 'black-white', 'thanos'
+            ]);
+
+            if (!Number.isSafeInteger(gameId) || gameId <= 0) {
+                sendJson(res, 400, { message: 'Invalid game ID.' });
+                return;
+            }
+
+            if (
+                booleanFields.some(field => typeof requestData[field] !== 'boolean') ||
+                !allowedBoardThemes.has(requestData.boardTheme)
+            ) {
+                sendJson(res, 400, { message: 'The game rule settings are invalid.' });
+                return;
+            }
+
+            db.query(
+                `UPDATE Game
+                 SET double_go_salary = ?,
+                     roll_for_first_turn = ?,
+                     use_host_board_theme = ?,
+                     board_theme = ?
+                 WHERE game_id = ?
+                   AND host_user_id = ?
+                   AND game_mode = 'online'
+                   AND game_status = 'waiting'`,
+                [
+                    requestData.doubleGoSalary ? 1 : 0,
+                    requestData.rollForFirstTurn ? 1 : 0,
+                    requestData.useHostBoardTheme ? 1 : 0,
+                    requestData.boardTheme,
+                    gameId,
+                    session.userId
+                ],
+                (updateErr, result) => {
+                    if (updateErr) {
+                        console.error('Update online game rules error:', updateErr);
+                        sendJson(res, 500, { message: 'Could not save the game rules.' });
+                        return;
+                    }
+
+                    if (result.affectedRows > 0) {
+                        sendJson(res, 200, { message: 'Game rules saved.' });
+                        return;
+                    }
+
+                    // MySQL can report zero changed rows when the selected values
+                    // already match, so check whether this is still an editable room.
+                    db.query(
+                        `SELECT game_mode, game_status, host_user_id
+                         FROM Game
+                         WHERE game_id = ?`,
+                        [gameId],
+                        (checkErr, games) => {
+                            if (checkErr) {
+                                console.error('Check online game rules error:', checkErr);
+                                sendJson(res, 500, { message: 'Could not verify the game room.' });
+                                return;
+                            }
+                            if (games.length === 0) {
+                                sendJson(res, 404, { message: 'Game not found.' });
+                                return;
+                            }
+                            if (Number(games[0].host_user_id) !== Number(session.userId)) {
+                                sendJson(res, 403, { message: 'Only the host can change game rules.' });
+                                return;
+                            }
+                            if (games[0].game_mode !== 'online' || games[0].game_status !== 'waiting') {
+                                sendJson(res, 409, { message: 'Game rules can only be changed before an online game starts.' });
+                                return;
+                            }
+                            sendJson(res, 200, { message: 'Game rules saved.' });
+                        }
+                    );
+                }
+            );
+        });
+
+        return true;
+    }
+
     // START GAME (HOST ONLY)
     if (req.method === 'POST' && route === '/games/start') {
         const session = getSession(req);
@@ -631,7 +843,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
             }
 
             db.query(
-                `SELECT game_status, host_user_id
+            `SELECT game_status, host_user_id, roll_for_first_turn
                  FROM Game
                  WHERE game_id = ?`,
                 [gameId],
@@ -717,6 +929,10 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                     }
 
                                     const firstPlayerId = firstPlayers[0].player_id;
+                                    const initialCurrentPlayerId =
+                                        Number(games[0].roll_for_first_turn) === 1
+                                            ? null
+                                            : firstPlayerId;
 
                                     db.query(
                                         `UPDATE Game
@@ -725,7 +941,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                             gamestarted_at = CURRENT_TIMESTAMP
                                         WHERE game_id = ?
                                         AND game_status = 'waiting'`,
-                                        [firstPlayerId, gameId],
+                                        [initialCurrentPlayerId, gameId],
                                         (updateErr, result) => {
                                             if (updateErr) {
                                                 console.error('Start game error:', updateErr);
@@ -745,14 +961,14 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                             if (io) {
                                                 io.to(`game:${gameId}`).emit('gameStarted', {
                                                     gameId,
-                                                    currentPlayerId: firstPlayerId
+                                                    currentPlayerId: initialCurrentPlayerId
                                                 });
                                             }
 
                                             sendJson(res, 200, {
                                                 message: 'Game started successfully!',
                                                 gameId,
-                                                currentPlayerId: firstPlayerId
+                                                currentPlayerId: initialCurrentPlayerId
                                             });
                                         }
                                     );
@@ -821,7 +1037,9 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         }
 
         db.query(
-            `SELECT game_id, game_status, game_mode, player_count, host_user_id, current_player_id, turn_has_rolled
+            `SELECT game_id, game_status, game_mode, player_count, host_user_id,
+                    current_player_id, turn_has_rolled, roll_for_first_turn,
+                    double_go_salary, use_host_board_theme, board_theme
              FROM Game
              WHERE game_id = ?`,
             [gameId],
@@ -842,7 +1060,10 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                 }
 
                 db.query(
-                    `SELECT player_id, user_id, player_name, money, position, token_type, consecutive_doubles, is_bankrupt, is_in_jail, jail_free_cards, jail_turns
+                    `SELECT player_id, user_id, player_name, money, position,
+                            token_type, consecutive_doubles, opening_roll,
+                            opening_roll_active, is_bankrupt, is_in_jail,
+                            jail_free_cards, jail_turns
                      FROM Player
                      WHERE game_id = ?
                      ORDER BY player_id`,
@@ -858,12 +1079,6 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                             });
                             return;
                         }
-
-                        const isPlayer = players.some(
-                            player =>
-                                Number(player.player_id) ===
-                                Number(session.playerId)
-                        );
 
                         // Verify membership by account ID as well.
                         db.query(

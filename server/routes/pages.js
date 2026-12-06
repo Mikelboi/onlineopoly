@@ -61,7 +61,7 @@ function serveMusicShell(requestUrl, res) {
 </head>
 <body>
     <iframe id="app-content" name="app-content" src="${safeUrl}" title="Onlineopoly" allow="autoplay"></iframe>
-    <script src="/Game/music.js?v=audio-loop-fix-20261126"></script>
+    <script src="/Game/music.js?v=music-preference-20261205"></script>
     <script src="/Game/music-shell.js"></script>
 </body>
 </html>`);

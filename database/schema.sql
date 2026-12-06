@@ -31,6 +31,10 @@ CREATE TABLE IF NOT EXISTS `onlineopoly`.`Game` (
   `current_player_id` INT NULL,
   `gamestarted_at` DATETIME NULL DEFAULT NULL,
   `turn_has_rolled` TINYINT NOT NULL DEFAULT 0,
+  `double_go_salary` TINYINT(1) NOT NULL DEFAULT 0,
+  `roll_for_first_turn` TINYINT(1) NOT NULL DEFAULT 0,
+  `use_host_board_theme` TINYINT(1) NOT NULL DEFAULT 1,
+  `board_theme` VARCHAR(24) NOT NULL DEFAULT 'classic',
   PRIMARY KEY (`game_id`)
 ) ENGINE = InnoDB;
 
@@ -46,6 +50,8 @@ CREATE TABLE IF NOT EXISTS `onlineopoly`.`Player` (
   `jail_free_cards` INT NOT NULL DEFAULT 0,
   `jail_turns` TINYINT NOT NULL DEFAULT 0,
   `consecutive_doubles` TINYINT NOT NULL DEFAULT 0,
+  `opening_roll` TINYINT UNSIGNED NULL DEFAULT NULL,
+  `opening_roll_active` TINYINT(1) NOT NULL DEFAULT 1,
   `times_jailed` INT NOT NULL DEFAULT 0,
   `is_bankrupt` TINYINT NOT NULL DEFAULT 0,
   `user_id` INT NOT NULL,

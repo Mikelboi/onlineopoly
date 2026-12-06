@@ -78,8 +78,6 @@ function handleGameRequest(req, res, {
     SESSION_DURATION,
     io
 }) {
-    const route = req.url.split('?')[0];
-
     const getSession = req => getSessionFromCookie(req, sessions, true);
 
     function readJsonBody(req, res, callback) {

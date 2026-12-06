@@ -65,6 +65,7 @@
     const positionKey = 'onlineopolyMusicPosition';
     const positionTrackKey = 'onlineopolyMusicPositionTrack';
     const preferenceKey = 'onlineopolyMusicEnabled';
+    const savedMusicPreference = localStorage.getItem(preferenceKey);
     const menuTrack =
         '/Game/Audio/Monopoly%20Tycoon%20OST%20-%201960s%20Theme.mp3';
     const boardTrack =
@@ -74,12 +75,14 @@
     const auctionTrack = '/Game/Audio/Monopoly - Bidding War.mp3';
     const music = new Audio();
     const musicButton = document.createElement('button');
-    let musicEnabled = true;
+    let musicEnabled = savedMusicPreference !== 'false';
     let activeTrack = '';
     let auctionMusicSnapshot = null;
 
-    localStorage.setItem(preferenceKey, 'true');
-    music.autoplay = true;
+    if (savedMusicPreference === null) {
+        localStorage.setItem(preferenceKey, String(musicEnabled));
+    }
+
     music.loop = true;
     music.volume = 0.25;
 
@@ -128,7 +131,7 @@
             ?.getElementById('music-toggle');
 
         // Use the board's own music control beside its sound effects button.
-        musicButton.hidden = isBoardPage;
+        musicButton.hidden = isBoardPage || isRulesPage;
         musicButton.style.bottom = isRulesPage ? '16px' : 'auto';
         musicButton.style.top = isRulesPage ? 'auto' : '16px';
         musicButton.style.left = 'auto';

@@ -159,47 +159,6 @@ io.on('connection', (socket) => {
         socket.to(`game:${gameId}`).emit('tokenUpdated', { gameId });
     });
 
-    socket.on('test-message', (message) => {
-        if (
-            !message ||
-            !Number.isSafeInteger(Number(message.gameId)) ||
-            Number(message.gameId) <= 0 ||
-            typeof message.text !== 'string' ||
-            message.text.trim().length === 0 ||
-            message.text.length > 500
-        ) {
-            console.log('Rejected invalid test message:', message);
-            return;
-        }
-
-        const gameId = Number(message.gameId);
-
-        db.query(
-            'SELECT player_id FROM `Player` WHERE user_id = ? AND game_id = ?',
-            [socket.data.userId, gameId],
-            (err, players) => {
-                if (err) {
-                    console.error('Verify message sender error:', err);
-                    return;
-                }
-
-                if (players.length === 0) {
-                    console.log('Rejected message: sender is not in this game.');
-                    return;
-                }
-
-                io.to(`game:${gameId}`).emit(
-                    'test-message',
-                    message.text.trim()
-                );
-
-                console.log(
-                    `User ${socket.data.userId} sent a message to game ${gameId}`
-                );
-            }
-        );
-    });
-
     socket.on('disconnect', () => {
         console.log('A player disconnected:', socket.id);
     });

@@ -17,23 +17,6 @@ const {
     applyPlayerTransferCard
 } = require('../Gameplay/chanceTransfers');
 
-// Test roll sequence for the first player in each game. These legal rolls
-// land on the two properties in the first color set: positions 3, then 1.
-const playerOneTestRolls = [
-    { die1: 1, die2: 2 }, // Position 3
-    { die1: 3, die2: 5 }, // Position 11
-    { die1: 4, die2: 6 }, // Position 21
-    { die1: 4, die2: 6 }, // Position 31
-    { die1: 4, die2: 6 }  // Position 1, passing GO
-];
-const playerOneTestRollCounts = new Map();
-const playerOneTaxTestProgress = new Map();
-const playerTwoRentTestLandings = new Set();
-const playerTwoTestPropertyNames = {
-    1: 'Dragon Drive',
-    3: 'Circus Circle'
-};
-
 function emitPlayerBankrupt(io, gameId, bankruptcy) {
     if (!io || !bankruptcy) return;
 
@@ -57,27 +40,6 @@ function sendZeroBalanceBankruptcy(
         message: `${bankruptcy.playerName} went bankrupt at $0.`,
         bankruptcy
     });
-}
-
-function rollForPlayer(gameId, player) {
-    if (Number(player.player_id) !== Number(player.first_player_id)) {
-        return rollDice();
-    }
-
-    const rollKey = `${gameId}:${player.player_id}`;
-    const rollIndex = playerOneTestRollCounts.get(rollKey) || 0;
-
-    if (rollIndex >= playerOneTestRolls.length) {
-        return rollDice();
-    }
-
-    playerOneTestRollCounts.set(rollKey, rollIndex + 1);
-    return {
-        ...playerOneTestRolls[rollIndex],
-        total:
-            playerOneTestRolls[rollIndex].die1 +
-            playerOneTestRolls[rollIndex].die2
-    };
 }
 
 function sendPendingDebtResponse(
@@ -367,6 +329,301 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
         return true;
     }
 
+    // RECORD A PLAYER'S OPENING ROLL
+    if (req.method === 'POST' && route === '/games/starting-roll') {
+        const session = getSession(req);
+
+        if (!session) {
+            sendJson(res, 401, {
+                message: 'Please log in before rolling to go first.'
+            });
+            return true;
+        }
+
+        readJsonBody(req, res, requestData => {
+            const gameId = Number(requestData.gameId);
+
+            if (!Number.isSafeInteger(gameId) || gameId <= 0) {
+                sendJson(res, 400, { message: 'Invalid game ID.' });
+                return;
+            }
+
+            db.getConnection((connectionErr, connection) => {
+                if (connectionErr) {
+                    console.error('Opening roll connection error:', connectionErr);
+                    sendJson(res, 500, {
+                        message: 'Could not record the opening roll.'
+                    });
+                    return;
+                }
+
+                connection.beginTransaction(async beginErr => {
+                    if (beginErr) {
+                        connection.release();
+                        sendJson(res, 500, {
+                            message: 'Could not begin the opening roll.'
+                        });
+                        return;
+                    }
+
+                    const query = (sql, values = []) =>
+                        new Promise((resolve, reject) => {
+                            connection.query(sql, values, (error, result) => {
+                                if (error) reject(error);
+                                else resolve(result);
+                            });
+                        });
+
+                    const rejectRequest = (status, message) => {
+                        const error = new Error(message);
+                        error.httpStatus = status;
+                        throw error;
+                    };
+
+                    try {
+                        const games = await query(
+                            `SELECT game_status, game_mode, host_user_id,
+                                    current_player_id, roll_for_first_turn
+                             FROM Game
+                             WHERE game_id = ?
+                             FOR UPDATE`,
+                            [gameId]
+                        );
+
+                        if (games.length === 0) {
+                            rejectRequest(404, 'Game not found.');
+                        }
+
+                        const game = games[0];
+
+                        if (
+                            game.game_status !== 'in_progress' ||
+                            Number(game.roll_for_first_turn) !== 1 ||
+                            game.current_player_id !== null
+                        ) {
+                            rejectRequest(
+                                409,
+                                'The opening roll is not active for this game.'
+                            );
+                        }
+
+                        if (
+                            game.game_mode === 'local' &&
+                            Number(game.host_user_id) !== Number(session.userId)
+                        ) {
+                            rejectRequest(
+                                403,
+                                'Only the local game host can submit an opening roll.'
+                            );
+                        }
+
+                        const players = await query(
+                            `SELECT player_id, user_id, player_name,
+                                    opening_roll, opening_roll_active, is_bankrupt
+                             FROM Player
+                             WHERE game_id = ?
+                             ORDER BY player_id
+                             FOR UPDATE`,
+                            [gameId]
+                        );
+
+                        const activePlayers = players.filter(
+                            player =>
+                                Number(player.is_bankrupt) !== 1 &&
+                                Number(player.opening_roll_active) === 1
+                        );
+                        const nextPlayer = activePlayers.find(
+                            player => player.opening_roll === null
+                        );
+
+                        if (!nextPlayer) {
+                            rejectRequest(
+                                409,
+                                'There are no opening rolls waiting to be made.'
+                            );
+                        }
+
+                        if (game.game_mode === 'local') {
+                            if (
+                                Number(requestData.playerId) !==
+                                Number(nextPlayer.player_id)
+                            ) {
+                                rejectRequest(
+                                    409,
+                                    `It is ${nextPlayer.player_name}'s turn to roll.`
+                                );
+                            }
+                        } else if (
+                            Number(nextPlayer.user_id) !== Number(session.userId)
+                        ) {
+                            rejectRequest(
+                                409,
+                                `Waiting for ${nextPlayer.player_name} to roll.`
+                            );
+                        }
+
+                        const dice = rollDice();
+                        const updateResult = await query(
+                            `UPDATE Player
+                             SET opening_roll = ?
+                             WHERE player_id = ?
+                               AND game_id = ?
+                               AND opening_roll IS NULL
+                               AND opening_roll_active = 1
+                               AND is_bankrupt = 0`,
+                            [dice.total, nextPlayer.player_id, gameId]
+                        );
+
+                        if (updateResult.affectedRows !== 1) {
+                            rejectRequest(
+                                409,
+                                'That opening roll was already recorded.'
+                            );
+                        }
+
+                        nextPlayer.opening_roll = dice.total;
+                        const pendingPlayers = activePlayers.filter(
+                            player => player.opening_roll === null
+                        );
+                        const roundRolls = activePlayers
+                            .filter(player => player.opening_roll !== null)
+                            .map(player => ({
+                                playerId: Number(player.player_id),
+                                playerName: player.player_name,
+                                total: Number(player.opening_roll)
+                            }));
+
+                        let message;
+                        let nextPlayerId = null;
+                        let winnerPlayerId = null;
+                        let tiedPlayerIds = [];
+
+                        if (pendingPlayers.length > 0) {
+                            nextPlayerId = Number(pendingPlayers[0].player_id);
+                            message =
+                                `${nextPlayer.player_name} rolled a ${dice.die1} and a ` +
+                                `${dice.die2} (${dice.total}). ` +
+                                `${pendingPlayers[0].player_name} rolls next.`;
+                        } else {
+                            const highestRoll = Math.max(
+                                ...activePlayers.map(player =>
+                                    Number(player.opening_roll)
+                                )
+                            );
+                            const tiedPlayers = activePlayers.filter(
+                                player =>
+                                    Number(player.opening_roll) === highestRoll
+                            );
+
+                            if (tiedPlayers.length === 1) {
+                                const winner = tiedPlayers[0];
+                                const turnResult = await query(
+                                    `UPDATE Game
+                                     SET current_player_id = ?
+                                     WHERE game_id = ?
+                                       AND current_player_id IS NULL
+                                       AND roll_for_first_turn = 1
+                                       AND game_status = 'in_progress'`,
+                                    [winner.player_id, gameId]
+                                );
+
+                                if (turnResult.affectedRows !== 1) {
+                                    rejectRequest(
+                                        409,
+                                        'The starting player was already selected.'
+                                    );
+                                }
+
+                                winnerPlayerId = Number(winner.player_id);
+                                message =
+                                    `${winner.player_name} rolled a ${dice.die1} and a ` +
+                                    `${dice.die2} (${dice.total}) and goes first!`;
+                            } else {
+                                const tiedIds = new Set(
+                                    tiedPlayers.map(player =>
+                                        Number(player.player_id)
+                                    )
+                                );
+
+                                for (const player of activePlayers) {
+                                    if (!tiedIds.has(Number(player.player_id))) {
+                                        await query(
+                                            `UPDATE Player
+                                             SET opening_roll_active = 0
+                                             WHERE player_id = ? AND game_id = ?`,
+                                            [player.player_id, gameId]
+                                        );
+                                    }
+                                }
+
+                                for (const player of tiedPlayers) {
+                                    await query(
+                                        `UPDATE Player
+                                         SET opening_roll = NULL
+                                         WHERE player_id = ? AND game_id = ?`,
+                                        [player.player_id, gameId]
+                                    );
+                                }
+
+                                tiedPlayerIds = [...tiedIds];
+                                nextPlayerId = Number(tiedPlayers[0].player_id);
+                                message =
+                                    `There was a tie at ${highestRoll}. ` +
+                                    `${tiedPlayers.map(player => player.player_name).join(' and ')} ` +
+                                    'will roll again.';
+                            }
+                        }
+
+                        await new Promise((resolve, reject) => {
+                            connection.commit(error => {
+                                if (error) reject(error);
+                                else resolve();
+                            });
+                        });
+                        connection.release();
+
+                        const responseData = {
+                            gameId,
+                            message,
+                            playerId: Number(nextPlayer.player_id),
+                            dice,
+                            roundRolls,
+                            nextPlayerId,
+                            winnerPlayerId,
+                            tiedPlayerIds
+                        };
+
+                        if (io) {
+                            io.to(`game:${gameId}`).emit(
+                                'openingRollUpdated',
+                                responseData
+                            );
+                        }
+
+                        sendJson(res, 200, responseData);
+                    } catch (error) {
+                        connection.rollback(() => {
+                            connection.release();
+
+                            const status = error.httpStatus || 500;
+                            if (status === 500) {
+                                console.error('Opening roll error:', error);
+                            }
+
+                            sendJson(res, status, {
+                                message: status === 500
+                                    ? 'Could not record the opening roll.'
+                                    : error.message
+                            });
+                        });
+                    }
+                });
+            });
+        });
+
+        return true;
+    }
+
     // ROLL DICE AND MOVE PLAYER
     if (req.method === 'POST' && route === '/games/roll') {
         const session = getSession(req);
@@ -389,7 +646,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
             }
 
             db.query(
-                `SELECT game_status, current_player_id
+                `SELECT game_status, current_player_id, double_go_salary
                  FROM Game
                  WHERE game_id = ?`,
                 [gameId],
@@ -412,45 +669,9 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                         return;
                     }
 
-                    if (
-                        Number(games[0].current_player_id) !==
-                        Number(session.userId)
-                    ) {
-                        // We'll correct this comparison in the next step.
-                    }
-
                     db.query(
                         `SELECT player_id, player_name, position, is_in_jail,
                                 jail_free_cards, jail_turns, consecutive_doubles,
-                                (SELECT MIN(player_id)
-                                 FROM Player
-                                 WHERE game_id = ?) AS first_player_id,
-                                (SELECT player_id
-                                  FROM Player
-                                  WHERE game_id = ?
-                                  ORDER BY player_id ASC
-                                  LIMIT 1 OFFSET 1) AS second_player_id,
-                                (
-                                    SELECT test_property.board_position
-                                    FROM Player_Property AS test_ownership
-                                    JOIN Property AS test_property
-                                      ON test_property.property_id =
-                                         test_ownership.property_id
-                                    WHERE test_ownership.player_id = (
-                                        SELECT MIN(player_id)
-                                        FROM Player
-                                        WHERE game_id = ?
-                                    )
-                                      AND test_property.board_position IN (1, 3)
-                                      AND (
-                                          test_ownership.houses > 0
-                                          OR test_ownership.hotels > 0
-                                      )
-                                    ORDER BY test_ownership.hotels DESC,
-                                             test_ownership.houses DESC,
-                                             test_property.board_position ASC
-                                    LIMIT 1
-                                ) AS test_target_position,
                                 (
                                     SELECT COUNT(*)
                                     FROM Pending_Debt AS debt
@@ -471,7 +692,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                    WHERE Game.game_id = Player.game_id
                                )
                            )`,
-                        [gameId, gameId, gameId, gameId, session.userId],
+                        [gameId, session.userId],
                         (playerErr, players) => {
                             if (playerErr) {
                                 console.error(
@@ -521,46 +742,12 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             let jailBailRequired = false;
 
                             const wasInJail = Number(player.is_in_jail) === 1;
-                            const playerTwoTestKey =
-                                `${gameId}:${player.player_id}`;
-                            const playerOneTaxTestKey =
-                                `${gameId}:${player.player_id}`;
-                            const playerOneTaxTestIndex =
-                                playerOneTaxTestProgress.get(playerOneTaxTestKey) || 0;
-                            const playerOneRollCount =
-                                playerOneTestRollCounts.get(playerOneTaxTestKey) || 0;
-                            const forceTaxTestLanding =
-                                Number(player.player_id) ===
-                                    Number(player.first_player_id) &&
-                                playerOneRollCount >= playerOneTestRolls.length &&
-                                playerOneTaxTestIndex < 2;
-                            const taxTestTargetPosition =
-                                [4, 38][playerOneTaxTestIndex];
-                            const testTargetPosition =
-                                player.test_target_position === null ||
-                                player.test_target_position === undefined
-                                    ? null
-                                    : Number(player.test_target_position);
-                            const forceRentTestLanding =
-                                !wasInJail &&
-                                Number(player.player_id) ===
-                                    Number(player.second_player_id) &&
-                                testTargetPosition !== null &&
-                                !playerTwoRentTestLandings.has(playerTwoTestKey);
-                            const testPropertyName = forceRentTestLanding
-                                ? playerTwoTestPropertyNames[testTargetPosition]
-                                : null;
-                            let testRentLanding = false;
                             let rolledDoubles = false;
                             let consecutiveDoubles = 0;
                             let thirdConsecutiveDouble = false;
 
                             try {
-                                dice = forceRentTestLanding
-                                    ? { die1: 1, die2: 2, total: 3 }
-                                    : forceTaxTestLanding
-                                        ? { die1: 1, die2: 2, total: 3 }
-                                        : rollForPlayer(gameId, player);
+                                dice = rollDice();
                                 const isDoubles = dice.die1 === dice.die2;
 
                                 if (!wasInJail && isDoubles) {
@@ -636,12 +823,6 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     Number(player.position),
                                     dice.total
                                 );
-                                if (forceRentTestLanding) {
-                                    newPosition = testTargetPosition;
-                                    testRentLanding = true;
-                                } else if (forceTaxTestLanding) {
-                                    newPosition = taxTestTargetPosition;
-                                }
                                 const landedOnGoToJail = newPosition === 30;
                                 const chanceCardPositions = [7, 22, 36];
                                 const communityChestPositions = [2, 17, 33];
@@ -667,7 +848,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                         deckName: cardDeckName
                                     };
                                 }
-                                passedGo = !testRentLanding &&
+                                passedGo =
                                     Number(player.position) + dice.total >= 40;
 
                                 if (
@@ -788,20 +969,13 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                         return;
                                     }
 
-                                    if (testRentLanding) {
-                                        playerTwoRentTestLandings.add(
-                                            playerTwoTestKey
-                                        );
-                                    }
-
-                                    if (forceTaxTestLanding) {
-                                        playerOneTaxTestProgress.set(
-                                            playerOneTaxTestKey,
-                                            playerOneTaxTestIndex + 1
-                                        );
-                                    }
-
                                     const oldPosition = Number(player.position);
+                                    const landedOnGo = passedGo && newPosition === 0;
+                                    const goRewardAmount =
+                                        Number(games[0].double_go_salary) === 1 &&
+                                        landedOnGo
+                                            ? 400
+                                            : 200;
 
                                     console.log('GO reward check:', {
                                         oldPosition,
@@ -863,8 +1037,6 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                                     dice,
                                                                     diceTotal:
                                                                         dice.total,
-                                                                    testRentLanding,
-                                                                    testPropertyName
                                                                 }
                                                             );
                                                         }
@@ -975,8 +1147,6 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                                 newPosition,
                                                                 dice,
                                                                 diceTotal: dice.total,
-                                                                testRentLanding,
-                                                                testPropertyName
                                                             }
                                                         );
                                                     }
@@ -1003,8 +1173,6 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                             newPosition,
                                                             dice,
                                                             diceTotal: dice.total,
-                                                            testRentLanding,
-                                                            testPropertyName
                                                         }
                                                     );
                                                 }
@@ -1053,7 +1221,9 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                             'You paid $50 bail and left Jail.';
                                                     } else if (passedGo) {
                                                         message =
-                                                            'You passed GO and collected $200.';
+                                                            newPosition === 0
+                                                                ? `You landed on GO and collected $${goRewardAmount}.`
+                                                                : `You passed GO and collected $${goRewardAmount}.`;
                                                     }
 
                                                     sendJson(res, 200, {
@@ -1063,8 +1233,6 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                         oldPosition,
                                                         newPosition,
                                                         passedGo,
-                                                        testRentLanding,
-                                                        testPropertyName,
                                                         sentToJail: sendToJail,
                                                         chanceCard,
                                                         cardDeckName,
@@ -1727,7 +1895,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                             db,
                                             Number(player.player_id),
                                             Number(gameId),
-                                            200,
+                                            goRewardAmount,
                                             'GO Reward',
                                             moneyErr => {
                                                 if (moneyErr) {

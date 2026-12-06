@@ -177,14 +177,15 @@
         }
 
         #game-chat {
-            position: absolute;
+            position: fixed;
             top: 50%;
-            right: calc(100% + 36px);
+            left: -380px;
+            right: auto;
             z-index: 25;
             display: flex;
             flex-direction: column;
-            width: min(280px, 34%);
-            max-height: 38%;
+            width: min(280px, calc(100vw - 16px));
+            max-height: 38vh;
             transform: translateY(-50%);
             padding: 12px;
             border: 2px solid #173a24;
@@ -2331,6 +2332,11 @@
 
     const localGameMode =
         new URLSearchParams(window.location.search).get('mode') === 'local';
+    let openingRollPhaseActive = false;
+    let openingRollPlayerId = null;
+    let openingRollCanBeRolledByCurrentUser = false;
+    let openingRollInProgress = false;
+    const diceResult = document.getElementById('diceResult');
 
     const gameChat = document.getElementById('game-chat');
 
@@ -2374,7 +2380,7 @@
         Object.entries(soundEffects).map(([effectName, audioPath]) => {
             const audio = new Audio(audioPath);
             audio.preload = 'auto';
-            audio.volume = effectName === 'bankruptcy' ? 1 : 0.7;
+            audio.volume = effectName === 'bankruptcy' ? 0.75 : 0.525;
             audio.addEventListener('error', () => {
                 console.warn(
                     `Could not load ${effectName} sound effect from ${audioPath}.`
@@ -2660,11 +2666,9 @@
             playSoundEffect('move');
         }
 
-        diceResult.textContent = move.testRentLanding
-            ? `${move.playerName} was moved to ${move.testPropertyName} ` +
-                'for the building rent test.'
-            : `${move.playerName} rolled a ${move.dice.die1} and a ` +
-                `${move.dice.die2}.`;
+        diceResult.textContent =
+            `${move.playerName} rolled a ${move.dice.die1} and a ` +
+            `${move.dice.die2}.`;
 
         const gameData = await loadPlayerTokens();
         const movedPlayer = gameData?.players?.find(
@@ -2751,6 +2755,12 @@
     socket.on('turnChanged', async (data) => {
         if (Number(data.gameId) !== Number(gameId)) return;
         await loadPlayerTokens();
+    });
+
+    socket.on('openingRollUpdated', async data => {
+        if (Number(data.gameId) !== Number(gameId)) return;
+        await loadPlayerTokens();
+        diceResult.textContent = data.message;
     });
 
     socket.on('tradeOfferResponded', async data => {
@@ -3169,7 +3179,6 @@ socket.on('auctionFinished', async (data) => {
             await loadPlayerTokens();
         });
 
-        const diceResult = document.getElementById('diceResult');
         document
             .getElementById('back-to-menu-button')
             .addEventListener('click', () => {
@@ -3177,6 +3186,54 @@ socket.on('auctionFinished', async (data) => {
             });
         let isRolling = false;
         let rolledDoubles = false;
+
+        async function submitOpeningRoll() {
+            if (
+                !openingRollPhaseActive ||
+                !openingRollCanBeRolledByCurrentUser ||
+                !openingRollPlayerId ||
+                openingRollInProgress
+            ) {
+                return;
+            }
+
+            const params = new URLSearchParams(window.location.search);
+            const gameId = params.get('gameId') || document.body.dataset.gameId;
+
+            if (!gameId) {
+                diceResult.textContent = 'Game ID is missing.';
+                return;
+            }
+
+            openingRollInProgress = true;
+            diceResult.textContent = 'Rolling to decide who goes first...';
+
+            try {
+                const response = await fetch('/games/starting-roll', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        gameId: Number(gameId),
+                        playerId: openingRollPlayerId
+                    })
+                });
+                const result = await response.json();
+
+                if (!response.ok) {
+                    throw new Error(
+                        result.message || 'Could not record the opening roll.'
+                    );
+                }
+
+                await loadPlayerTokens();
+                diceResult.textContent = result.message;
+            } catch (error) {
+                diceResult.textContent = error.message;
+                await loadPlayerTokens();
+            } finally {
+                openingRollInProgress = false;
+            }
+        }
 
         const tradeDialog = document.getElementById('trade-dialog');
         const tradeButton = document.getElementById(
@@ -4090,6 +4147,13 @@ socket.on('auctionFinished', async (data) => {
         async function rollDice() {
             if (isRolling) return;
 
+            if (openingRollPhaseActive) {
+                diceResult.textContent = openingRollCanBeRolledByCurrentUser
+                    ? 'Click the board to roll and decide who goes first.'
+                    : 'Wait for the current player to roll for first turn.';
+                return;
+            }
+
             if (
                 tradeDialog.open ||
                 tradeOffersDialog.open ||
@@ -4172,11 +4236,9 @@ socket.on('auctionFinished', async (data) => {
 
         await showChanceCardPopup(data.chanceCard, data.cardDeckName);
 
-        const rollMessage = data.testRentLanding
-            ? `Test landing: Player 2 was moved to ${data.testPropertyName}.`
-            : localGameMode
-                ? `${localCurrentPlayerName} rolled a ${data.dice.die1} and a ${data.dice.die2}.`
-                : `You rolled a ${data.dice.die1} and a ${data.dice.die2}.`;
+        const rollMessage = localGameMode
+            ? `${localCurrentPlayerName} rolled a ${data.dice.die1} and a ${data.dice.die2}.`
+            : `You rolled a ${data.dice.die1} and a ${data.dice.die2}.`;
         const outcomeMessage = data.jailBailPaid
             ? localGameMode
                 ? `${localCurrentPlayerName} paid $50 bail and left Jail.`
@@ -4286,6 +4348,16 @@ async function endTurn() {
 
     if (activeAuctionId !== null) {
         diceResult.textContent = 'You cannot roll while an auction is active.';
+        return;
+    }
+
+    if (openingRollPhaseActive) {
+        if (openingRollCanBeRolledByCurrentUser) {
+            submitOpeningRoll();
+        } else {
+            diceResult.textContent =
+                'Wait for the current player to roll for first turn.';
+        }
         return;
     }
 
@@ -5663,6 +5735,35 @@ placeBidButton.addEventListener('click', async () => {
 
                 const data = await response.json();
 
+                openingRollPhaseActive =
+                    Number(data.game.roll_for_first_turn) === 1 &&
+                    data.game.current_player_id === null;
+                const nextOpeningPlayer = data.players.find(
+                    player =>
+                        Number(player.is_bankrupt) !== 1 &&
+                        Number(player.opening_roll_active) === 1 &&
+                        player.opening_roll === null
+                );
+                openingRollPlayerId = nextOpeningPlayer
+                    ? Number(nextOpeningPlayer.player_id)
+                    : null;
+                openingRollCanBeRolledByCurrentUser = Boolean(
+                    openingRollPhaseActive &&
+                    nextOpeningPlayer &&
+                    (localGameMode ||
+                        Number(nextOpeningPlayer.user_id) ===
+                            Number(data.currentUserId))
+                );
+
+                if (
+                    data.game.game_mode === 'online' &&
+                    Number(data.game.use_host_board_theme) === 1 &&
+                    boardThemeOptions.includes(data.game.board_theme)
+                ) {
+                    document.documentElement.dataset.boardTheme =
+                        data.game.board_theme;
+                }
+
                 if (data.activeAuction) {
                     signalAuctionMusic('start');
                 }
@@ -5699,7 +5800,7 @@ placeBidButton.addEventListener('click', async () => {
                     player => Number(player.player_id) === currentPlayerId
                 );
                 localCurrentPlayerName = currentPlayer?.player_name || '';
-                if (localGameMode) {
+                if (localGameMode && !openingRollPhaseActive) {
                     if (lastAnnouncedLocalTurnPlayerId === null) {
                         diceResult.textContent = localCurrentPlayerName
                             ? `${localCurrentPlayerName}, it's your turn.`
@@ -5716,9 +5817,26 @@ placeBidButton.addEventListener('click', async () => {
                 }
                 const turnIndicator = document.getElementById('current-turn-indicator');
                 if (turnIndicator) {
-                    turnIndicator.textContent = currentPlayer
-                        ? `${currentPlayer.player_name}, it's your turn.`
-                        : 'Waiting for the next turn.';
+                    turnIndicator.textContent = openingRollPhaseActive
+                        ? nextOpeningPlayer
+                            ? `${nextOpeningPlayer.player_name}, roll to decide who goes first.`
+                            : 'The opening roll is being decided.'
+                        : currentPlayer
+                            ? `${currentPlayer.player_name}, it's your turn.`
+                            : 'Waiting for the next turn.';
+                }
+                if (openingRollPhaseActive) {
+                    const openingRollSummary = data.players.map(player => {
+                        if (Number(player.opening_roll_active) !== 1) {
+                            return `${player.player_name}: out of the tie-break`;
+                        }
+
+                        return `${player.player_name}: ${player.opening_roll === null
+                            ? 'waiting to roll'
+                            : `rolled ${player.opening_roll}`}`;
+                    });
+                    diceResult.textContent =
+                        `Opening rolls — ${openingRollSummary.join('; ')}.`;
                 }
 
                 const myPlayer = data.players.find(
@@ -5851,10 +5969,6 @@ placeBidButton.addEventListener('click', async () => {
                         }
                     }
                 }
-
-                const popupOpen =
-                    !propertyPurchaseMenu.hidden ||
-                    !document.getElementById('rent-popup').hidden;
 
                 console.log('Property menu hidden:', propertyPurchaseMenu.hidden);
                 console.log(

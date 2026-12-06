@@ -65,6 +65,73 @@
             text-align: right;
         }
 
+        #game-history {
+            margin-top: 28px;
+            padding-top: 18px;
+            border-top: 2px solid #222;
+        }
+
+        #game-history h2 {
+            margin: 0 0 12px;
+            text-align: center;
+            text-transform: uppercase;
+        }
+
+        #game-history-message {
+            margin: 0 0 12px;
+            text-align: center;
+        }
+
+        #game-history-list {
+            display: grid;
+            gap: 10px;
+            max-height: 420px;
+            margin: 0;
+            padding: 0 4px 0 0;
+            overflow-y: auto;
+            list-style: none;
+        }
+
+        .game-history-item {
+            padding: 12px;
+            border: 1px solid #aaa;
+            border-radius: 8px;
+            background: #fff;
+            overflow-wrap: anywhere;
+        }
+
+        .game-history-heading {
+            display: flex;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 8px;
+        }
+
+        .game-history-result {
+            font-weight: bold;
+        }
+
+        .game-history-result[data-result="Won"] {
+            color: #16723b;
+        }
+
+        .game-history-result[data-result="Lost"] {
+            color: #b42318;
+        }
+
+        .game-history-result[data-result="Completed"] {
+            color: #164a7b;
+        }
+
+        .game-history-item p {
+            margin: 4px 0;
+            font-size: 14px;
+        }
+
+        .game-history-winner {
+            font-weight: bold;
+        }
+
         #back-to-menu {
             width: 100%;
             padding: 11px;
@@ -86,12 +153,23 @@
         <h1 id="stats-title">Player Stats</h1>
         <p id="stats-player">Loading player stats...</p>
         <dl id="stats-list"></dl>
+        <section id="game-history" aria-labelledby="game-history-title">
+            <h2 id="game-history-title">Game History</h2>
+            <p id="game-history-message" role="status" aria-live="polite">
+                Loading game history...
+            </p>
+            <ol id="game-history-list"></ol>
+        </section>
         <button id="back-to-menu" type="button">Back to Menu</button>
     </main>
     <script>
         async function loadStats() {
             const statsPlayer = document.getElementById('stats-player');
             const statsList = document.getElementById('stats-list');
+            const gameHistoryMessage =
+                document.getElementById('game-history-message');
+            const gameHistoryList =
+                document.getElementById('game-history-list');
 
             try {
                 const response = await fetch('/games/my-stats');
@@ -102,6 +180,9 @@
                 }
 
                 const stats = result.stats;
+                const history = Array.isArray(result.history)
+                    ? result.history
+                    : [];
                 const piece = stats.most_picked_piece
                     ? stats.most_picked_piece
                         .replaceAll('_', ' ')
@@ -137,8 +218,70 @@
                     description.textContent = String(value ?? 0);
                     statsList.append(term, description);
                 });
+
+                gameHistoryList.replaceChildren();
+
+                if (history.length === 0) {
+                    gameHistoryMessage.textContent =
+                        result.historyError || 'No games started yet.';
+                    return;
+                }
+
+                gameHistoryMessage.textContent =
+                    `Showing your ${history.length === 1 ? 'most recent game' : `most recent ${history.length} games`}.`;
+
+                history.forEach(game => {
+                    const item = document.createElement('li');
+                    const heading = document.createElement('div');
+                    const gameTitle = document.createElement('strong');
+                    const resultLabel = document.createElement('span');
+                    const date = document.createElement('p');
+                    const mode = document.createElement('p');
+                    const players = document.createElement('p');
+
+                    item.className = 'game-history-item';
+                    heading.className = 'game-history-heading';
+                    resultLabel.className = 'game-history-result';
+                    resultLabel.dataset.result = game.result || 'Completed';
+
+                    gameTitle.textContent = `Game #${game.game_id}`;
+                    resultLabel.textContent = game.result || 'Completed';
+                    heading.append(gameTitle, resultLabel);
+
+                    const startedAt = new Date(
+                        String(game.gamestarted_at).replace(' ', 'T')
+                    );
+                    const dateText = Number.isNaN(startedAt.getTime())
+                        ? String(game.gamestarted_at || 'Date unavailable')
+                        : startedAt.toLocaleString(undefined, {
+                            year: 'numeric',
+                            month: 'short',
+                            day: 'numeric',
+                            hour: 'numeric',
+                            minute: '2-digit'
+                        });
+
+                    date.textContent = `Started: ${dateText}`;
+                    mode.textContent =
+                        `Mode: ${game.game_mode === 'local' ? 'Local' : 'Online'}`;
+                    players.textContent =
+                        `Players: ${game.players || 'Unavailable'}`;
+
+                    item.append(heading, date, mode, players);
+
+                    if (game.winner_name) {
+                        const winner = document.createElement('p');
+                        winner.className = 'game-history-winner';
+                        winner.textContent = `Winner: ${game.winner_name}`;
+                        item.append(winner);
+                    }
+
+                    gameHistoryList.append(item);
+                });
             } catch (error) {
                 statsPlayer.textContent = error.message;
+                gameHistoryMessage.textContent =
+                    'Could not load game history.';
             }
         }
 

@@ -124,6 +124,18 @@
 
         <ol id="player-list" aria-live="polite"></ol>
         <p id="player-count">0 of 4 players</p>
+        <fieldset>
+            <legend>Custom Game Rules</legend>
+            <label>
+                <input id="double-go-salary" type="checkbox">
+                Pay $400 when landing directly on GO
+            </label>
+            <br>
+            <label>
+                <input id="roll-for-first-turn" type="checkbox">
+                Roll to decide who goes first
+            </label>
+        </fieldset>
         <p id="message" role="status" aria-live="polite"></p>
 
         <div class="actions">
@@ -294,6 +306,10 @@
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
+                        doubleGoSalary:
+                            document.getElementById('double-go-salary').checked,
+                        rollForFirstTurn:
+                            document.getElementById('roll-for-first-turn').checked,
                         players: players.map((player, index) => ({
                             playerNumber: index + 1,
                             name: player.name,
@@ -352,9 +368,12 @@
                     const gameName = document.createElement('strong');
                     gameName.textContent = `Local Game #${game.game_id}`;
                     const gameInfo = document.createElement('p');
+                    const turnInfo = Number(game.roll_for_first_turn) === 1 &&
+                        !game.current_player_name
+                        ? 'Opening roll in progress'
+                        : `${game.current_player_name || 'Ready to resume'} has the turn`;
                     gameInfo.textContent =
-                        `${game.player_count} players · ` +
-                        `${game.current_player_name || 'Ready to resume'} has the turn`;
+                        `${game.player_count} players · ${turnInfo}`;
                     const savedTime = document.createElement('p');
                     savedTime.textContent = game.saved_at
                         ? `Saved ${new Date(game.saved_at).toLocaleString()}`
