@@ -1,3 +1,9 @@
+const crypto = require('crypto');
+
+function generateGameCode() {
+    return String(crypto.randomInt(10000000, 100000000));
+}
+
 function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBody, io }) {
     const route = req.url.split('?')[0];
 
@@ -11,6 +17,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         db.query(
             `SELECT
                 Game.game_id,
+                Game.game_code,
                 Game.player_count,
                 Game.game_status,
                 Game.saved_at,
@@ -209,18 +216,34 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                     });
 
                     try {
-                        const gameResult = await query(
-                            `INSERT INTO Game
-                                (game_status, game_mode, player_count, host_user_id,
-                                 double_go_salary, roll_for_first_turn)
-                             VALUES ('waiting', 'local', ?, ?, ?, ?)`,
-                            [
-                                normalizedNames.length,
-                                session.userId,
-                                doubleGoSalary,
-                                rollForFirstTurn
-                            ]
-                        );
+                        let gameResult;
+                        let gameCode;
+                        for (let attempt = 0; attempt < 5; attempt += 1) {
+                            gameCode = generateGameCode();
+                            try {
+                                gameResult = await query(
+                                    `INSERT INTO Game
+                                        (game_code, game_status, game_mode, player_count,
+                                         host_user_id, double_go_salary, roll_for_first_turn)
+                                     VALUES (?, 'waiting', 'local', ?, ?, ?, ?)`,
+                                    [
+                                        gameCode,
+                                        normalizedNames.length,
+                                        session.userId,
+                                        doubleGoSalary,
+                                        rollForFirstTurn
+                                    ]
+                                );
+                                break;
+                            } catch (insertError) {
+                                if (
+                                    insertError.code !== 'ER_DUP_ENTRY' ||
+                                    attempt === 4
+                                ) {
+                                    throw insertError;
+                                }
+                            }
+                        }
                         const gameId = Number(gameResult.insertId);
 
                         for (let index = 0; index < normalizedNames.length; index += 1) {
@@ -271,6 +294,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                         sendJson(res, 201, {
                             message: 'Local game started.',
                             gameId,
+                            gameCode,
                             playerCount: normalizedNames.length
                         });
                     } catch (error) {
@@ -490,75 +514,86 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                 ? requestData.boardTheme
                 : 'classic';
 
-            db.query(
-                `INSERT INTO Game
-                    (game_status, player_count, host_user_id,
-                     double_go_salary, roll_for_first_turn,
-                     use_host_board_theme, board_theme)
-                 VALUES ('waiting', 1, ?, ?, ?, ?, ?)`,
-                [
-                    session.userId,
-                    doubleGoSalary,
-                    rollForFirstTurn,
-                    useHostBoardTheme,
-                    boardTheme
-                ],
-                (err, result) => {
-                    if (err) {
-                        console.error('Create game error:', err);
-                        sendJson(res, 500, {
-                            message: 'Could not create the game.'
-                        });
-                        return;
-                    }
-
-                    const gameId = result.insertId;
-
-                    db.query(
-                        `INSERT INTO Player
-                            (player_name, user_id, game_id, token_type)
-                         VALUES (?, ?, ?, ?)`,
-                        [
-                            session.username,
-                            session.userId,
-                            gameId,
-                            'top_hat'
-                        ],
-                        playerErr => {
-                            if (playerErr) {
-                                console.error(
-                                    'Add host to game error:',
-                                    playerErr
-                                );
-
-                                db.query(
-                                    'DELETE FROM Game WHERE game_id = ?',
-                                    [gameId],
-                                    deleteErr => {
-                                        if (deleteErr) {
-                                            console.error(
-                                                'Game cleanup error:',
-                                                deleteErr
-                                            );
-                                        }
-
-                                        sendJson(res, 500, {
-                                            message:
-                                                'Game was created, but the host could not be added.'
-                                        });
-                                    }
-                                );
+            const createOnlineGame = attempt => {
+                const gameCode = generateGameCode();
+                db.query(
+                    `INSERT INTO Game
+                        (game_code, game_status, player_count, host_user_id,
+                         double_go_salary, roll_for_first_turn,
+                         use_host_board_theme, board_theme)
+                     VALUES (?, 'waiting', 1, ?, ?, ?, ?, ?)`,
+                    [
+                        gameCode,
+                        session.userId,
+                        doubleGoSalary,
+                        rollForFirstTurn,
+                        useHostBoardTheme,
+                        boardTheme
+                    ],
+                    (err, result) => {
+                        if (err) {
+                            if (err.code === 'ER_DUP_ENTRY' && attempt < 4) {
+                                createOnlineGame(attempt + 1);
                                 return;
                             }
-
-                            sendJson(res, 201, {
-                                message: 'Game created successfully!',
-                                gameId
+                            console.error('Create game error:', err);
+                            sendJson(res, 500, {
+                                message: 'Could not create the game.'
                             });
+                            return;
                         }
-                    );
-                }
-            );
+
+                        const gameId = result.insertId;
+
+                        db.query(
+                            `INSERT INTO Player
+                                (player_name, user_id, game_id, token_type)
+                             VALUES (?, ?, ?, ?)`,
+                            [
+                                session.username,
+                                session.userId,
+                                gameId,
+                                'top_hat'
+                            ],
+                            playerErr => {
+                                if (playerErr) {
+                                    console.error(
+                                        'Add host to game error:',
+                                        playerErr
+                                    );
+
+                                    db.query(
+                                        'DELETE FROM Game WHERE game_id = ?',
+                                        [gameId],
+                                        deleteErr => {
+                                            if (deleteErr) {
+                                                console.error(
+                                                    'Game cleanup error:',
+                                                    deleteErr
+                                                );
+                                            }
+
+                                            sendJson(res, 500, {
+                                                message:
+                                                    'Game was created, but the host could not be added.'
+                                            });
+                                        }
+                                    );
+                                    return;
+                                }
+
+                                sendJson(res, 201, {
+                                    message: 'Game created successfully!',
+                                    gameId,
+                                    gameCode
+                                });
+                            }
+                        );
+                    }
+                );
+            };
+
+            createOnlineGame(0);
         });
 
         return true;
@@ -995,7 +1030,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         }
 
         db.query(
-            `SELECT game_id, player_count, game_status
+            `SELECT game_id, game_code, player_count, game_status
              FROM Game
              WHERE game_status = 'waiting'
              ORDER BY game_id DESC`,
@@ -1037,7 +1072,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         }
 
         db.query(
-            `SELECT game_id, game_status, game_mode, player_count, host_user_id,
+            `SELECT game_id, game_code, game_status, game_mode, player_count, host_user_id,
                     current_player_id, turn_has_rolled, roll_for_first_turn,
                     double_go_salary, use_host_board_theme, board_theme
              FROM Game

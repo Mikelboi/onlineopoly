@@ -292,6 +292,13 @@
             text-align: center;
         }
 
+        #local-game-code {
+            margin: 0;
+            font-size: 11px;
+            font-weight: bold;
+            text-align: center;
+        }
+
         #pending-debts-panel {
             width: min(100%, 360px);
             max-height: 150px;
@@ -2041,6 +2048,7 @@
 <body>
 
     <div id="local-game-actions" hidden>
+        <p id="local-game-code"></p>
         <button type="button" id="save-local-game-button">Save Game</button>
         <button type="button" id="leave-local-game-button">Leave Game</button>
         <p id="local-save-message" role="status" aria-live="polite"></p>
@@ -2578,6 +2586,7 @@
     const saveLocalGameButton = document.getElementById('save-local-game-button');
     const leaveLocalGameButton = document.getElementById('leave-local-game-button');
     const localSaveMessage = document.getElementById('local-save-message');
+    const localGameCodeLabel = document.getElementById('local-game-code');
 
     function positionLocalGameActions() {
         const playerOneCard = document.getElementById('player-card-1');
@@ -5791,6 +5800,10 @@ placeBidButton.addEventListener('click', async () => {
                         data.game.game_mode === 'local' &&
                         data.game.game_status === 'in_progress'
                     );
+                }
+                if (localGameCodeLabel) {
+                    localGameCodeLabel.textContent =
+                        `Local Game #${data.game.game_code || data.game.game_id}`;
                 }
 
                 placePlayerTokens(data.players);

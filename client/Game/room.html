@@ -349,7 +349,8 @@
                 throw new Error(data.message || 'Could not load game room.');
             }
 
-            gameIdElement.textContent = data.game.game_id;
+            gameIdElement.textContent =
+                data.game.game_code || data.game.game_id;
             gameStatusElement.textContent =
                 data.game.game_status === 'in_progress'
                     ? 'In Progress'

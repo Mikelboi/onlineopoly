@@ -187,7 +187,7 @@ async function loadGames() {
 
         const gameInfo = document.createElement('p');
         gameInfo.textContent =
-            `Game #${game.game_id} — Players: ${game.player_count}`;
+            `Game #${game.game_code || game.game_id} — Players: ${game.player_count}`;
 
         const joinButton = document.createElement('button');
         joinButton.textContent = 'Join Game';
@@ -288,7 +288,7 @@ if (createButton) {
 
             if (message) {
                 message.textContent =
-                    `Game #${createdGame.gameId} created! You joined as the first player.`;
+                    `Game #${createdGame.gameCode || createdGame.gameId} created! You joined as the first player.`;
             }
 
             window.location.href = `/room?gameId=${createdGame.gameId}`;

@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS `onlineopoly`.`User` (
 -- Table Game
 CREATE TABLE IF NOT EXISTS `onlineopoly`.`Game` (
   `game_id` INT NOT NULL AUTO_INCREMENT,
+  `game_code` CHAR(8) NULL DEFAULT NULL,
   `game_status` VARCHAR(60) NOT NULL DEFAULT 'waiting',
   `game_mode` VARCHAR(12) NOT NULL DEFAULT 'online',
   `is_saved` TINYINT NOT NULL DEFAULT 0,
@@ -35,7 +36,8 @@ CREATE TABLE IF NOT EXISTS `onlineopoly`.`Game` (
   `roll_for_first_turn` TINYINT(1) NOT NULL DEFAULT 0,
   `use_host_board_theme` TINYINT(1) NOT NULL DEFAULT 1,
   `board_theme` VARCHAR(24) NOT NULL DEFAULT 'classic',
-  PRIMARY KEY (`game_id`)
+  PRIMARY KEY (`game_id`),
+  UNIQUE INDEX `game_code_UNIQUE` (`game_code` ASC)
 ) ENGINE = InnoDB;
 
 -- Table Player

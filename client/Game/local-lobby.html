@@ -366,7 +366,8 @@
                     gameCard.className = 'saved-game';
                     const details = document.createElement('div');
                     const gameName = document.createElement('strong');
-                    gameName.textContent = `Local Game #${game.game_id}`;
+                    gameName.textContent =
+                        `Local Game #${game.game_code || game.game_id}`;
                     const gameInfo = document.createElement('p');
                     const turnInfo = Number(game.roll_for_first_turn) === 1 &&
                         !game.current_player_name
