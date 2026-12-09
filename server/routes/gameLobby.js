@@ -135,6 +135,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         readJsonBody(req, res, requestData => {
             const doubleGoSalary = requestData.doubleGoSalary === true ? 1 : 0;
             const rollForFirstTurn = requestData.rollForFirstTurn === true ? 1 : 0;
+            const demoDiceMode = requestData.demoDiceMode === true ? 1 : 0;
             const requestedPlayers = requestData.players;
             const allowedTokens = new Set([
                 'top_hat', 'race_car', 'dog', 'battleship', 'thimble',
@@ -224,14 +225,16 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                 gameResult = await query(
                                     `INSERT INTO Game
                                         (game_code, game_status, game_mode, player_count,
-                                         host_user_id, double_go_salary, roll_for_first_turn)
-                                     VALUES (?, 'waiting', 'local', ?, ?, ?, ?)`,
+                                         host_user_id, double_go_salary, roll_for_first_turn,
+                                         demo_dice_mode)
+                                     VALUES (?, 'waiting', 'local', ?, ?, ?, ?, ?)`,
                                     [
                                         gameCode,
                                         normalizedNames.length,
                                         session.userId,
                                         doubleGoSalary,
-                                        rollForFirstTurn
+                                        rollForFirstTurn,
+                                        demoDiceMode
                                     ]
                                 );
                                 break;
@@ -258,6 +261,39 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                     playerNames[index].tokenType
                                 ]
                             );
+                        }
+
+                        if (demoDiceMode === 1) {
+                            const demoSetOwners = await query(
+                                `SELECT player_id
+                                 FROM Player
+                                 WHERE game_id = ?
+                                 ORDER BY player_id ASC
+                                 LIMIT 1 OFFSET 1`,
+                                [gameId]
+                            );
+                            if (demoSetOwners.length !== 1) {
+                                throw new Error(
+                                    'Could not find the demo color-set owner.'
+                                );
+                            }
+
+                            const demoSetResult = await query(
+                                `INSERT INTO Player_Property (player_id, property_id)
+                                 SELECT ?, property_id
+                                 FROM Property
+                                 WHERE color_group = (
+                                     SELECT color_group
+                                     FROM Property
+                                     WHERE board_position = 16
+                                 )`,
+                                [demoSetOwners[0].player_id]
+                            );
+                            if (demoSetResult.affectedRows < 1) {
+                                throw new Error(
+                                    'Could not assign the demo color set.'
+                                );
+                            }
                         }
 
                         const firstPlayers = await query(
@@ -771,6 +807,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
             const booleanFields = [
                 'doubleGoSalary',
                 'rollForFirstTurn',
+                'demoDiceMode',
                 'useHostBoardTheme'
             ];
             const allowedBoardThemes = new Set([
@@ -795,6 +832,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                 `UPDATE Game
                  SET double_go_salary = ?,
                      roll_for_first_turn = ?,
+                     demo_dice_mode = ?,
                      use_host_board_theme = ?,
                      board_theme = ?
                  WHERE game_id = ?
@@ -804,6 +842,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                 [
                     requestData.doubleGoSalary ? 1 : 0,
                     requestData.rollForFirstTurn ? 1 : 0,
+                    requestData.demoDiceMode ? 1 : 0,
                     requestData.useHostBoardTheme ? 1 : 0,
                     requestData.boardTheme,
                     gameId,
@@ -878,7 +917,8 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
             }
 
             db.query(
-            `SELECT game_status, host_user_id, roll_for_first_turn
+            `SELECT game_status, host_user_id, roll_for_first_turn,
+                    demo_dice_mode
                  FROM Game
                  WHERE game_id = ?`,
                 [gameId],
@@ -969,7 +1009,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                             ? null
                                             : firstPlayerId;
 
-                                    db.query(
+                                    const startGame = () => db.query(
                                         `UPDATE Game
                                         SET game_status = 'in_progress',
                                             current_player_id = ?,
@@ -1005,6 +1045,67 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                                 gameId,
                                                 currentPlayerId: initialCurrentPlayerId
                                             });
+                                        }
+                                    );
+
+                                    if (Number(games[0].demo_dice_mode) !== 1) {
+                                        startGame();
+                                        return;
+                                    }
+
+                                    db.query(
+                                        `SELECT player_id
+                                         FROM Player
+                                         WHERE game_id = ?
+                                         ORDER BY player_id ASC
+                                         LIMIT 1 OFFSET 1`,
+                                        [gameId],
+                                        (demoOwnerErr, demoOwners) => {
+                                            if (
+                                                demoOwnerErr ||
+                                                demoOwners.length !== 1
+                                            ) {
+                                                console.error(
+                                                    'Find demo color-set owner error:',
+                                                    demoOwnerErr
+                                                );
+                                                sendJson(res, 500, {
+                                                    message:
+                                                        'Could not prepare the demo game.'
+                                                });
+                                                return;
+                                            }
+
+                                            db.query(
+                                                `INSERT INTO Player_Property
+                                                    (player_id, property_id)
+                                                 SELECT ?, property_id
+                                                 FROM Property
+                                                 WHERE color_group = (
+                                                     SELECT color_group
+                                                     FROM Property
+                                                     WHERE board_position = 16
+                                                 )`,
+                                                [demoOwners[0].player_id],
+                                                (demoSetErr, demoSetResult) => {
+                                                    if (
+                                                        demoSetErr ||
+                                                        demoSetResult.affectedRows < 1
+                                                    ) {
+                                                        console.error(
+                                                            'Assign demo color set error:',
+                                                            demoSetErr
+                                                        );
+                                                        sendJson(res, 500, {
+                                                            message:
+                                                                'Could not prepare the demo color set.'
+                                                        });
+                                                        return;
+                                                    }
+
+                                                    startGame();
+                                                }
+                                            );
                                         }
                                     );
                                 }
@@ -1074,6 +1175,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
         db.query(
             `SELECT game_id, game_code, game_status, game_mode, player_count, host_user_id,
                     current_player_id, turn_has_rolled, roll_for_first_turn,
+                    demo_dice_mode, demo_visited_positions,
                     double_go_salary, use_host_board_theme, board_theme
              FROM Game
              WHERE game_id = ?`,

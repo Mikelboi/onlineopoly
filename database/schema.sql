@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS `onlineopoly`.`Game` (
   `turn_has_rolled` TINYINT NOT NULL DEFAULT 0,
   `double_go_salary` TINYINT(1) NOT NULL DEFAULT 0,
   `roll_for_first_turn` TINYINT(1) NOT NULL DEFAULT 0,
+  `demo_dice_mode` TINYINT(1) NOT NULL DEFAULT 0,
+  `demo_visited_positions` VARCHAR(119) NOT NULL DEFAULT '',
   `use_host_board_theme` TINYINT(1) NOT NULL DEFAULT 1,
   `board_theme` VARCHAR(24) NOT NULL DEFAULT 'classic',
   PRIMARY KEY (`game_id`),

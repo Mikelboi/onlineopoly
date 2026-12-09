@@ -135,6 +135,11 @@
                 <input id="roll-for-first-turn" type="checkbox">
                 Roll to decide who goes first
             </label>
+            <br>
+            <label>
+                <input id="demo-dice-mode" type="checkbox">
+                The Fun Box
+            </label>
         </fieldset>
         <p id="message" role="status" aria-live="polite"></p>
 
@@ -310,6 +315,8 @@
                             document.getElementById('double-go-salary').checked,
                         rollForFirstTurn:
                             document.getElementById('roll-for-first-turn').checked,
+                        demoDiceMode:
+                            document.getElementById('demo-dice-mode').checked,
                         players: players.map((player, index) => ({
                             playerNumber: index + 1,
                             name: player.name,

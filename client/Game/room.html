@@ -205,6 +205,10 @@
                 Roll to decide who goes first
             </label>
             <label>
+                <input id="demo-dice-mode" type="checkbox">
+                The Fun Box
+            </label>
+            <label>
                 <input id="use-host-board-theme" type="checkbox">
                 Use the host’s board theme for everyone
             </label>
@@ -282,6 +286,7 @@
     const rulesFieldset = document.getElementById('online-game-rules');
     const doubleGoSalaryInput = document.getElementById('double-go-salary');
     const rollForFirstTurnInput = document.getElementById('roll-for-first-turn');
+    const demoDiceModeInput = document.getElementById('demo-dice-mode');
     const useHostBoardThemeInput = document.getElementById('use-host-board-theme');
     const boardThemeSelect = document.getElementById('room-board-theme');
     const rulesSaveStatus = document.getElementById('rules-save-status');
@@ -296,6 +301,7 @@
             gameId: Number(gameId),
             doubleGoSalary: doubleGoSalaryInput.checked,
             rollForFirstTurn: rollForFirstTurnInput.checked,
+            demoDiceMode: demoDiceModeInput.checked,
             useHostBoardTheme: useHostBoardThemeInput.checked,
             boardTheme: boardThemeSelect.value
         };
@@ -327,7 +333,8 @@
     }
 
     [doubleGoSalaryInput, rollForFirstTurnInput,
-        useHostBoardThemeInput, boardThemeSelect].forEach(control => {
+        demoDiceModeInput, useHostBoardThemeInput,
+        boardThemeSelect].forEach(control => {
         control.addEventListener('change', saveOnlineRules);
     });
 
@@ -379,6 +386,7 @@
         rulesFieldset.disabled = !canEditRules;
         doubleGoSalaryInput.checked = Number(data.game.double_go_salary) === 1;
         rollForFirstTurnInput.checked = Number(data.game.roll_for_first_turn) === 1;
+        demoDiceModeInput.checked = Number(data.game.demo_dice_mode) === 1;
         useHostBoardThemeInput.checked = Number(data.game.use_host_board_theme) === 1;
         boardThemeSelect.value = data.game.board_theme || 'classic';
         rulesSaveStatus.textContent = canEditRules

@@ -1,5 +1,6 @@
 const {
     rollDice,
+    rollDemoDice,
     calculateNewPosition
 } = require('../Gameplay/movement');
 
@@ -646,7 +647,8 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
             }
 
             db.query(
-                `SELECT game_status, current_player_id, double_go_salary
+                `SELECT game_status, current_player_id, double_go_salary,
+                        demo_dice_mode, demo_visited_positions
                  FROM Game
                  WHERE game_id = ?`,
                 [gameId],
@@ -672,6 +674,33 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                     db.query(
                         `SELECT player_id, player_name, position, is_in_jail,
                                 jail_free_cards, jail_turns, consecutive_doubles,
+                                times_jailed,
+                                (
+                                    SELECT MIN(first_player.player_id)
+                                    FROM Player AS first_player
+                                    WHERE first_player.game_id = Player.game_id
+                                ) AS demo_first_player_id,
+                                (
+                                    SELECT second_player.player_id
+                                    FROM Player AS second_player
+                                    WHERE second_player.game_id = Player.game_id
+                                    ORDER BY second_player.player_id ASC
+                                    LIMIT 1 OFFSET 1
+                                ) AS demo_set_owner_player_id,
+                                (
+                                    SELECT first_player.is_in_jail
+                                    FROM Player AS first_player
+                                    WHERE first_player.game_id = Player.game_id
+                                    ORDER BY first_player.player_id ASC
+                                    LIMIT 1
+                                ) AS demo_first_player_is_in_jail,
+                                (
+                                    SELECT first_player.times_jailed
+                                    FROM Player AS first_player
+                                    WHERE first_player.game_id = Player.game_id
+                                    ORDER BY first_player.player_id ASC
+                                    LIMIT 1
+                                ) AS demo_first_player_times_jailed,
                                 (
                                     SELECT COUNT(*)
                                     FROM Pending_Debt AS debt
@@ -734,6 +763,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
 
                             let dice;
                             let newPosition;
+                            let diceLandingPosition = null;
                             let chanceCard = null;
                             let cardDeckName = null;
                             let passedGo = false;
@@ -747,7 +777,70 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             let thirdConsecutiveDouble = false;
 
                             try {
-                                dice = rollDice();
+                                const demoDiceEnabled =
+                                    Number(games[0].demo_dice_mode) === 1;
+                                dice = demoDiceEnabled
+                                    ? rollDemoDice(
+                                        Number(player.position),
+                                        games[0].demo_visited_positions
+                                    )
+                                    : rollDice();
+
+                                if (
+                                    demoDiceEnabled &&
+                                    Number(player.player_id) ===
+                                        Number(player.demo_first_player_id)
+                                ) {
+                                    const demoRollIndex = Number(
+                                        player.consecutive_doubles
+                                    );
+                                    const showcaseRolls = [
+                                        [2, 2],
+                                        [3, 3],
+                                        [4, 4]
+                                    ];
+                                    let showcaseDice = null;
+
+                                    if (
+                                        !wasInJail &&
+                                        Number(player.times_jailed) === 0 &&
+                                        demoRollIndex >= 0 &&
+                                        demoRollIndex < showcaseRolls.length
+                                    ) {
+                                        showcaseDice =
+                                            showcaseRolls[demoRollIndex];
+                                    } else if (
+                                        wasInJail &&
+                                        Number(player.times_jailed) === 1
+                                    ) {
+                                        showcaseDice = [3, 3];
+                                    } else if (
+                                        Number(player.player_id) ===
+                                            Number(player.demo_set_owner_player_id) &&
+                                        (
+                                            Number(
+                                                player.demo_first_player_times_jailed
+                                            ) === 0 ||
+                                            Number(
+                                                player.demo_first_player_is_in_jail
+                                            ) === 1
+                                        )
+                                    ) {
+                                        // Keep the rent recipient out of Jail until
+                                        // the scripted rent payment is shown.
+                                        showcaseDice = [1, 2];
+                                    }
+
+                                    if (showcaseDice) {
+                                        dice = {
+                                            die1: showcaseDice[0],
+                                            die2: showcaseDice[1],
+                                            total:
+                                                showcaseDice[0] +
+                                                showcaseDice[1]
+                                        };
+                                    }
+                                }
                                 const isDoubles = dice.die1 === dice.die2;
 
                                 if (!wasInJail && isDoubles) {
@@ -823,6 +916,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     Number(player.position),
                                     dice.total
                                 );
+                                diceLandingPosition = newPosition;
                                 const landedOnGoToJail = newPosition === 30;
                                 const chanceCardPositions = [7, 22, 36];
                                 const communityChestPositions = [2, 17, 33];
@@ -924,6 +1018,23 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                 return;
                             }
 
+                            const demoVisitedPositions = new Set(
+                                String(games[0].demo_visited_positions || '')
+                                    .split(',')
+                                    .filter(value => value !== '')
+                                    .map(Number)
+                            );
+                            if (Number(games[0].demo_dice_mode) === 1) {
+                                if (Number.isInteger(diceLandingPosition)) {
+                                    demoVisitedPositions.add(diceLandingPosition);
+                                }
+                                if (Number.isInteger(newPosition)) {
+                                    demoVisitedPositions.add(newPosition);
+                                }
+                            }
+                            const updatedDemoVisitedPositions =
+                                [...demoVisitedPositions].join(',');
+
                             const updatePlayerPosition = () => db.query(
                                 `UPDATE Player AS p
                                  JOIN Game AS g
@@ -940,7 +1051,11 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                          WHEN ? = 1 OR ? = 1 THEN 0
                                          ELSE p.jail_turns
                                      END,
-                                     g.turn_has_rolled = 1
+                                     g.turn_has_rolled = 1,
+                                     g.demo_visited_positions = CASE
+                                         WHEN g.demo_dice_mode = 1 THEN ?
+                                         ELSE g.demo_visited_positions
+                                     END
                                  WHERE p.player_id = ?
                                    AND p.game_id = ?
                                    AND g.current_player_id = p.player_id
@@ -953,6 +1068,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     releaseFromJail ? 1 : 0,
                                     sendToJail ? 1 : 0,
                                     releaseFromJail ? 1 : 0,
+                                    updatedDemoVisitedPositions,
                                     player.player_id,
                                     gameId
                                 ],
@@ -1219,6 +1335,12 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                     } else if (jailBailRequired) {
                                                         message =
                                                             'You paid $50 bail and left Jail.';
+                                                    } else if (
+                                                        wasInJail &&
+                                                        releaseFromJail
+                                                    ) {
+                                                        message =
+                                                            'You rolled doubles and left Jail.';
                                                     } else if (passedGo) {
                                                         message =
                                                             newPosition === 0
