@@ -72,6 +72,8 @@
         '/Game/Audio/Monopoly%20%281995%20PC%20Game%29%20Soundtrack%207.%20Passin%27%20Go%20%2B%20Download.mp3';
     const loginTrack =
         '/Game/Audio/Monopoly%20Tycoon%20OST%20-%201940s%20Theme.mp3';
+    const registerTrack =
+        '/Game/Audio/Monopoly%20Party%20OST%20%28GameCube%29%20Groovy.mp3';
     const auctionTrack = '/Game/Audio/Monopoly - Bidding War.mp3';
     const music = new Audio();
     const musicButton = document.createElement('button');
@@ -232,6 +234,8 @@
 
         if (pathname === '/' || pathname === '/login') {
             requestedTrack = loginTrack;
+        } else if (pathname === '/register') {
+            requestedTrack = registerTrack;
         } else if (pathname === '/board') {
             requestedTrack = boardTrack;
         }
