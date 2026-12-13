@@ -56,6 +56,32 @@
             line-height: 1.15;
         }
 
+        .donkey-kong-jr-note {
+            position: fixed;
+            bottom: 10px;
+            left: 12px;
+            z-index: 5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: clamp(76px, 10vw, 120px);
+            text-align: center;
+        }
+
+        .donkey-kong-jr-sprite {
+            display: block;
+            width: 100%;
+            height: auto;
+            object-fit: contain;
+        }
+
+        .donkey-kong-jr-caption {
+            margin: 0;
+            font-size: clamp(10px, 1.1vw, 14px);
+            font-weight: bold;
+            line-height: 1.15;
+        }
+
         .money-disclaimer {
             position: fixed;
             top: 12px;
@@ -160,6 +186,14 @@
             alt="Donkey Kong"
         >
         <p class="donkey-kong-caption">Oh look it's Donkey Kong!</p>
+    </aside>
+    <aside class="donkey-kong-jr-note">
+        <img
+            class="donkey-kong-jr-sprite"
+            src="/Game/sprites/250px-DonkeyKongJr.webp"
+            alt="Donkey Kong Jr."
+        >
+        <p class="donkey-kong-jr-caption">And can't forgot Donkey Kong Jr.</p>
     </aside>
     <p class="money-disclaimer">Side note: All money amounts are in American dollars.</p>
     <p class="hasbro-note">Hasbro please don't sue</p>

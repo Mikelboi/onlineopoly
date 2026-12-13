@@ -4,6 +4,79 @@ const {
     calculateNewPosition
 } = require('../Gameplay/movement');
 
+const DEMO_DICE_JAIL_UNSAFE_SPACES = new Set([2, 7, 17, 22, 30, 33, 36]);
+
+function getOpeningRollOrder(players, gameId) {
+    const orderedPlayers = [...players].sort(
+        (first, second) => Number(first.player_id) - Number(second.player_id)
+    );
+    let seed = (Number(gameId) ^ 0x9e3779b9) >>> 0;
+    const nextRandom = () => {
+        seed = (seed + 0x6d2b79f5) >>> 0;
+        let value = seed;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+    };
+
+    for (let index = orderedPlayers.length - 1; index > 0; index -= 1) {
+        const swapIndex = Math.floor(nextRandom() * (index + 1));
+        [orderedPlayers[index], orderedPlayers[swapIndex]] =
+            [orderedPlayers[swapIndex], orderedPlayers[index]];
+    }
+
+    return orderedPlayers;
+}
+
+function rollDemoDiceWithoutJail(
+    currentPosition,
+    visitedPositions,
+    avoidDoubles = false,
+    additionalUnsafeSpaces = []
+) {
+    const unsafeSpaces = new Set([
+        ...DEMO_DICE_JAIL_UNSAFE_SPACES,
+        ...additionalUnsafeSpaces
+    ]);
+    const visited = new Set(
+        String(visitedPositions || '')
+            .split(',')
+            .filter(value => value !== '')
+            .map(Number)
+    );
+    const safeRolls = [];
+
+    for (let die1 = 1; die1 <= 6; die1 += 1) {
+        for (let die2 = 1; die2 <= 6; die2 += 1) {
+            if (avoidDoubles && die1 === die2) {
+                continue;
+            }
+
+            const total = die1 + die2;
+            const targetPosition = (currentPosition + total) % 40;
+            if (!unsafeSpaces.has(targetPosition)) {
+                safeRolls.push({ die1, die2, total, targetPosition });
+            }
+        }
+    }
+
+    const unvisitedRolls = safeRolls.filter(
+        roll => !visited.has(roll.targetPosition)
+    );
+    const availableRolls = unvisitedRolls.length > 0
+        ? unvisitedRolls
+        : safeRolls;
+    const chosenRoll = availableRolls[
+        Math.floor(Math.random() * availableRolls.length)
+    ];
+
+    return {
+        die1: chosenRoll.die1,
+        die2: chosenRoll.die2,
+        total: chosenRoll.total
+    };
+}
+
 const { updatePlayerMoney } = require('../Gameplay/money');
 const { payRent } = require('../Gameplay/properties');
 const {
@@ -428,10 +501,13 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             [gameId]
                         );
 
-                        const activePlayers = players.filter(
-                            player =>
-                                Number(player.is_bankrupt) !== 1 &&
-                                Number(player.opening_roll_active) === 1
+                        const activePlayers = getOpeningRollOrder(
+                            players.filter(
+                                player =>
+                                    Number(player.is_bankrupt) !== 1 &&
+                                    Number(player.opening_roll_active) === 1
+                            ),
+                            gameId
                         );
                         const nextPlayer = activePlayers.find(
                             player => player.opening_roll === null
@@ -504,7 +580,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             message =
                                 `${nextPlayer.player_name} rolled a ${dice.die1} and a ` +
                                 `${dice.die2} (${dice.total}). ` +
-                                `${pendingPlayers[0].player_name} rolls next.`;
+                                `Next roller: ${pendingPlayers[0].player_name}.`;
                         } else {
                             const highestRoll = Math.max(
                                 ...activePlayers.map(player =>
@@ -702,6 +778,65 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     LIMIT 1
                                 ) AS demo_first_player_times_jailed,
                                 (
+                                    SELECT first_player.position
+                                    FROM Player AS first_player
+                                    WHERE first_player.game_id = Player.game_id
+                                    ORDER BY first_player.player_id ASC
+                                    LIMIT 1
+                                ) AS demo_first_player_position,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM Property AS red_property
+                                    WHERE red_property.color_group = (
+                                        SELECT anchor.color_group
+                                        FROM Property AS anchor
+                                        WHERE anchor.board_position = 26
+                                    )
+                                ) AS demo_red_property_count,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM Player_Property AS red_ownership
+                                    JOIN Property AS red_property
+                                      ON red_property.property_id =
+                                         red_ownership.property_id
+                                    WHERE red_ownership.player_id = (
+                                        SELECT second_player.player_id
+                                        FROM Player AS second_player
+                                        WHERE second_player.game_id = Player.game_id
+                                        ORDER BY second_player.player_id ASC
+                                        LIMIT 1 OFFSET 1
+                                    )
+                                      AND red_property.color_group = (
+                                          SELECT anchor.color_group
+                                          FROM Property AS anchor
+                                          WHERE anchor.board_position = 26
+                                      )
+                                ) AS demo_red_owned_count,
+                                (
+                                    SELECT COUNT(*)
+                                    FROM Player_Property AS red_building
+                                    JOIN Property AS red_property
+                                      ON red_property.property_id =
+                                         red_building.property_id
+                                    WHERE red_building.player_id = (
+                                        SELECT second_player.player_id
+                                        FROM Player AS second_player
+                                        WHERE second_player.game_id = Player.game_id
+                                        ORDER BY second_player.player_id ASC
+                                        LIMIT 1 OFFSET 1
+                                    )
+                                      AND red_property.color_group = (
+                                          SELECT anchor.color_group
+                                          FROM Property AS anchor
+                                          WHERE anchor.board_position = 26
+                                      )
+                                      AND (
+                                          red_building.houses > 0 OR
+                                          red_building.hotels > 0
+                                      )
+                                      AND red_building.mortgaged = 0
+                                ) AS demo_red_built_count,
+                                (
                                     SELECT COUNT(*)
                                     FROM Pending_Debt AS debt
                                     WHERE debt.game_id = Player.game_id
@@ -772,13 +907,41 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             let jailBailRequired = false;
 
                             const wasInJail = Number(player.is_in_jail) === 1;
+                            const demoDiceEnabled =
+                                Number(games[0].demo_dice_mode) === 1;
+                            const isDemoFirstPlayer =
+                                demoDiceEnabled &&
+                                Number(player.player_id) ===
+                                    Number(player.demo_first_player_id);
+                            const isDemoSetOwner =
+                                demoDiceEnabled &&
+                                Number(player.player_id) ===
+                                    Number(player.demo_set_owner_player_id);
+                            const demoRedPropertyCount = Number(
+                                player.demo_red_property_count
+                            );
+                            const demoRedSetReady =
+                                demoRedPropertyCount > 0 &&
+                                Number(player.demo_red_owned_count) ===
+                                    demoRedPropertyCount &&
+                                Number(player.demo_red_built_count) ===
+                                    demoRedPropertyCount;
+                            const demoJailShowcaseActive =
+                                demoDiceEnabled &&
+                                Number(player.demo_first_player_times_jailed) === 1 &&
+                                (
+                                    Number(
+                                        player.demo_first_player_is_in_jail
+                                    ) === 1 ||
+                                    Number(
+                                        player.demo_first_player_position
+                                    ) === 20
+                                );
                             let rolledDoubles = false;
                             let consecutiveDoubles = 0;
                             let thirdConsecutiveDouble = false;
 
                             try {
-                                const demoDiceEnabled =
-                                    Number(games[0].demo_dice_mode) === 1;
                                 dice = demoDiceEnabled
                                     ? rollDemoDice(
                                         Number(player.position),
@@ -787,9 +950,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     : rollDice();
 
                                 if (
-                                    demoDiceEnabled &&
-                                    Number(player.player_id) ===
-                                        Number(player.demo_first_player_id)
+                                    isDemoFirstPlayer
                                 ) {
                                     const demoRollIndex = Number(
                                         player.consecutive_doubles
@@ -813,22 +974,56 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                         wasInJail &&
                                         Number(player.times_jailed) === 1
                                     ) {
-                                        showcaseDice = [3, 3];
+                                        showcaseDice = [5, 5];
                                     } else if (
-                                        Number(player.player_id) ===
-                                            Number(player.demo_set_owner_player_id) &&
-                                        (
-                                            Number(
-                                                player.demo_first_player_times_jailed
-                                            ) === 0 ||
-                                            Number(
-                                                player.demo_first_player_is_in_jail
-                                            ) === 1
-                                        )
+                                        !wasInJail &&
+                                        Number(player.times_jailed) === 1 &&
+                                        demoRedSetReady &&
+                                        Number(player.position) === 20
                                     ) {
-                                        // Keep the rent recipient out of Jail until
-                                        // the scripted rent payment is shown.
-                                        showcaseDice = [1, 2];
+                                        // Leave Jail at Free Parking, then land
+                                        // on the developed red set next turn.
+                                        showcaseDice = [1, 5];
+                                    } else if (
+                                        !wasInJail &&
+                                        Number(player.times_jailed) === 1 &&
+                                        !demoRedSetReady
+                                    ) {
+                                        dice = rollDemoDiceWithoutJail(
+                                            Number(player.position),
+                                            games[0].demo_visited_positions,
+                                            false,
+                                            [26, 27, 29]
+                                        );
+                                    } else if (
+                                        !wasInJail &&
+                                        Number(player.times_jailed) === 1 &&
+                                        demoRedSetReady
+                                    ) {
+                                        const distanceToFreeParking =
+                                            (20 - Number(player.position) + 40) % 40;
+                                        const diceForDistance = {
+                                            3: [1, 2],
+                                            4: [1, 3],
+                                            5: [1, 4],
+                                            6: [1, 5],
+                                            7: [1, 6],
+                                            8: [2, 6],
+                                            9: [3, 6],
+                                            10: [4, 6],
+                                            11: [5, 6]
+                                        };
+                                        showcaseDice =
+                                            diceForDistance[distanceToFreeParking] ||
+                                            null;
+                                        if (!showcaseDice) {
+                                            dice = rollDemoDiceWithoutJail(
+                                                Number(player.position),
+                                                games[0].demo_visited_positions,
+                                                false,
+                                                [26, 27, 29]
+                                            );
+                                        }
                                     }
 
                                     if (showcaseDice) {
@@ -840,6 +1035,82 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                 showcaseDice[1]
                                         };
                                     }
+                                }
+                                if (
+                                    isDemoSetOwner &&
+                                    Number(player.demo_first_player_times_jailed) === 1
+                                ) {
+                                    const currentPosition = Number(player.position);
+                                    const redOwnedCount = Number(
+                                        player.demo_red_owned_count
+                                    );
+                                    let ownerShowcaseDice = null;
+
+                                    if (
+                                        demoRedSetReady &&
+                                        Number(player.demo_first_player_is_in_jail) === 0 &&
+                                        Number(player.demo_first_player_position) === 20
+                                    ) {
+                                        ownerShowcaseDice = [1, 2];
+                                    } else if (redOwnedCount === 0) {
+                                        if (currentPosition === 0) {
+                                            ownerShowcaseDice = [5, 5];
+                                        } else if (currentPosition === 10) {
+                                            ownerShowcaseDice = [4, 6];
+                                        } else if (currentPosition === 20) {
+                                            ownerShowcaseDice = [3, 4];
+                                        }
+                                    } else if (redOwnedCount === 1) {
+                                        if (currentPosition === 27) {
+                                            ownerShowcaseDice = [1, 1];
+                                        } else if (currentPosition === 29) {
+                                            ownerShowcaseDice = [5, 6];
+                                        }
+                                    } else if (redOwnedCount === 2) {
+                                        if (currentPosition === 0) {
+                                            ownerShowcaseDice = [5, 5];
+                                        } else if (currentPosition === 10) {
+                                            ownerShowcaseDice = [2, 6];
+                                        } else if (currentPosition === 18) {
+                                            ownerShowcaseDice = [2, 6];
+                                        }
+                                    }
+
+                                    if (ownerShowcaseDice) {
+                                        dice = {
+                                            die1: ownerShowcaseDice[0],
+                                            die2: ownerShowcaseDice[1],
+                                            total:
+                                                ownerShowcaseDice[0] +
+                                                ownerShowcaseDice[1]
+                                        };
+                                    }
+                                }
+                                const demoRollTarget =
+                                    (Number(player.position) + dice.total) % 40;
+                                const wouldSendAnotherPlayerToJail =
+                                    !isDemoFirstPlayer &&
+                                    (
+                                        DEMO_DICE_JAIL_UNSAFE_SPACES.has(
+                                            demoRollTarget
+                                        ) ||
+                                        (
+                                            Number(
+                                                player.consecutive_doubles
+                                            ) >= 2 &&
+                                            dice.die1 === dice.die2
+                                        )
+                                    );
+                                if (
+                                    demoJailShowcaseActive &&
+                                    !wasInJail &&
+                                    wouldSendAnotherPlayerToJail
+                                ) {
+                                    dice = rollDemoDiceWithoutJail(
+                                        Number(player.position),
+                                        games[0].demo_visited_positions,
+                                        Number(player.consecutive_doubles) >= 2
+                                    );
                                 }
                                 const isDoubles = dice.die1 === dice.die2;
 
@@ -958,9 +1229,16 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     chanceCard &&
                                     chanceCard.type === 'move_relative'
                                 ) {
+                                    const cardStartPosition = newPosition;
                                     newPosition =
                                         (newPosition + chanceCard.spaces + 40) %
                                         40;
+                                    if (
+                                        chanceCard.spaces > 0 &&
+                                        cardStartPosition + chanceCard.spaces >= 40
+                                    ) {
+                                        passedGo = true;
+                                    }
                                 } else if (
                                     chanceCard &&
                                     chanceCard.type === 'move_to_nearest'
@@ -980,10 +1258,14 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                         );
                                     }
 
+                                    const cardStartPosition = newPosition;
                                     newPosition =
                                         targets.find(
                                             position => position > newPosition
                                         ) ?? targets[0];
+                                    if (newPosition < cardStartPosition) {
+                                        passedGo = true;
+                                    }
                                 } else if (
                                     chanceCard &&
                                     chanceCard.type === 'go_to_jail'
@@ -1086,17 +1368,19 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     }
 
                                     const oldPosition = Number(player.position);
-                                    const landedOnGo = passedGo && newPosition === 0;
+                                    const doubleGoSalaryEnabled =
+                                        Number(games[0].double_go_salary) === 1;
                                     const goRewardAmount =
-                                        Number(games[0].double_go_salary) === 1 &&
-                                        landedOnGo
-                                            ? 400
-                                            : 200;
+                                        doubleGoSalaryEnabled && passedGo ? 400 : 200;
 
                                     console.log('GO reward check:', {
                                         oldPosition,
                                         newPosition,
                                         passedGo,
+                                        doubleGoSalaryEnabled,
+                                        goRewardAmount: passedGo
+                                            ? goRewardAmount
+                                            : 0,
                                         playerId: player.player_id
                                     });
 
@@ -1153,6 +1437,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                                     dice,
                                                                     diceTotal:
                                                                         dice.total,
+                                                                    sentToJail: sendToJail
                                                                 }
                                                             );
                                                         }
@@ -1263,6 +1548,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                                 newPosition,
                                                                 dice,
                                                                 diceTotal: dice.total,
+                                                                sentToJail: sendToJail
                                                             }
                                                         );
                                                     }
@@ -1289,6 +1575,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                             newPosition,
                                                             dice,
                                                             diceTotal: dice.total,
+                                                            sentToJail: sendToJail
                                                         }
                                                     );
                                                 }
@@ -1348,6 +1635,18 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                                 : `You passed GO and collected $${goRewardAmount}.`;
                                                     }
 
+                                                    if (
+                                                        passedGo &&
+                                                        !message.includes('collected $')
+                                                    ) {
+                                                        const goMessage = newPosition === 0
+                                                            ? `You landed on GO and collected $${goRewardAmount}.`
+                                                            : `You passed GO and collected $${goRewardAmount}.`;
+                                                        message = message
+                                                            ? `${message} ${goMessage}`
+                                                            : goMessage;
+                                                    }
+
                                                     sendJson(res, 200, {
                                                         message,
                                                         dice,
@@ -1355,6 +1654,10 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                                         oldPosition,
                                                         newPosition,
                                                         passedGo,
+                                                        goRewardAmount:
+                                                            passedGo
+                                                                ? goRewardAmount
+                                                                : 0,
                                                         sentToJail: sendToJail,
                                                         chanceCard,
                                                         cardDeckName,

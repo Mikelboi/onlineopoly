@@ -230,6 +230,12 @@
     }
 
     function useTrackForPage(pathname) {
+        if (pathname === '/rules') {
+            music.pause();
+            activeTrack = '';
+            return;
+        }
+
         let requestedTrack = menuTrack;
 
         if (pathname === '/' || pathname === '/login') {

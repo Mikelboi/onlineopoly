@@ -2346,6 +2346,29 @@
     let openingRollInProgress = false;
     const diceResult = document.getElementById('diceResult');
 
+    function getOpeningRollOrder(players, gameId) {
+        const orderedPlayers = [...players].sort(
+            (first, second) =>
+                Number(first.player_id) - Number(second.player_id)
+        );
+        let seed = (Number(gameId) ^ 0x9e3779b9) >>> 0;
+        const nextRandom = () => {
+            seed = (seed + 0x6d2b79f5) >>> 0;
+            let value = seed;
+            value = Math.imul(value ^ (value >>> 15), value | 1);
+            value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+            return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+        };
+
+        for (let index = orderedPlayers.length - 1; index > 0; index -= 1) {
+            const swapIndex = Math.floor(nextRandom() * (index + 1));
+            [orderedPlayers[index], orderedPlayers[swapIndex]] =
+                [orderedPlayers[swapIndex], orderedPlayers[index]];
+        }
+
+        return orderedPlayers;
+    }
+
     const gameChat = document.getElementById('game-chat');
 
     const gameChatMessages =
@@ -2679,17 +2702,13 @@
             `${move.playerName} rolled a ${move.dice.die1} and a ` +
             `${move.dice.die2}.`;
 
-        const gameData = await loadPlayerTokens();
-        const movedPlayer = gameData?.players?.find(
-            player => Number(player.player_id) === Number(move.playerId)
-        );
+        await loadPlayerTokens();
 
-        if (
-            Number(move.oldPosition) !== 10 &&
-            Number(move.newPosition) === 10 &&
-            Number(movedPlayer?.is_in_jail) === 1
-        ) {
-            playSoundEffect('goToJail');
+        if (move.sentToJail) {
+            playSoundEffectOnceForEvent(
+                'goToJail',
+                `${move.gameId}:${move.playerId}:${move.diceTotal}`
+            );
         }
     });
 
@@ -4018,12 +4037,6 @@ socket.on('auctionFinished', async (data) => {
                 return Promise.resolve();
             }
 
-            playSoundEffect(
-                cardDeckName === 'Community Chest'
-                    ? 'communityChestCard'
-                    : 'chanceCard'
-            );
-
             const cardName = card.id
                 .split('-')
                 .map(word => word[0].toUpperCase() + word.slice(1))
@@ -4198,6 +4211,14 @@ socket.on('auctionFinished', async (data) => {
 
         playBankruptcySoundsFromResult(data);
 
+        if (data.chanceCard && data.cardDeckName) {
+            playSoundEffect(
+                data.cardDeckName === 'Community Chest'
+                    ? 'communityChestCard'
+                    : 'chanceCard'
+            );
+        }
+
         if (data.tax) {
             playSoundEffectOnceForEvent(
                 'tax',
@@ -4268,22 +4289,11 @@ socket.on('auctionFinished', async (data) => {
 
         const gameData = await loadPlayerTokens();
 
-        if (
-            localGameMode &&
-            !data.jailAttempt &&
-            !data.jailBailPaid &&
-            Number(data.oldPosition) !== 10 &&
-            Number(data.newPosition) === 10
-        ) {
-            const movedPlayer = gameData?.players?.find(
-                player =>
-                    Number(player.player_id) ===
-                    Number(gameData.game?.current_player_id)
+        if (data.sentToJail) {
+            playSoundEffectOnceForEvent(
+                'goToJail',
+                `${gameId}:${currentUserPlayerId}:${data.dice?.total}`
             );
-
-            if (Number(movedPlayer?.is_in_jail) === 1) {
-                playSoundEffect('goToJail');
-            }
         }
 
         if (data.bankruptcy) {
@@ -5747,12 +5757,16 @@ placeBidButton.addEventListener('click', async () => {
                 openingRollPhaseActive =
                     Number(data.game.roll_for_first_turn) === 1 &&
                     data.game.current_player_id === null;
-                const nextOpeningPlayer = data.players.find(
-                    player =>
-                        Number(player.is_bankrupt) !== 1 &&
-                        Number(player.opening_roll_active) === 1 &&
-                        player.opening_roll === null
+                const pendingOpeningPlayers = getOpeningRollOrder(
+                    data.players.filter(
+                        player =>
+                            Number(player.is_bankrupt) !== 1 &&
+                            Number(player.opening_roll_active) === 1 &&
+                            player.opening_roll === null
+                    ),
+                    data.game.game_id
                 );
+                const nextOpeningPlayer = pendingOpeningPlayers[0] || null;
                 openingRollPlayerId = nextOpeningPlayer
                     ? Number(nextOpeningPlayer.player_id)
                     : null;
@@ -5839,7 +5853,10 @@ placeBidButton.addEventListener('click', async () => {
                             : 'Waiting for the next turn.';
                 }
                 if (openingRollPhaseActive) {
-                    const openingRollSummary = data.players.map(player => {
+                    const openingRollSummary = getOpeningRollOrder(
+                        data.players,
+                        data.game.game_id
+                    ).map(player => {
                         if (Number(player.opening_roll_active) !== 1) {
                             return `${player.player_name}: out of the tie-break`;
                         }
