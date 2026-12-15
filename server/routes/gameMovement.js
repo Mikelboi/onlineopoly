@@ -752,38 +752,38 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                 jail_free_cards, jail_turns, consecutive_doubles,
                                 times_jailed,
                                 (
-                                    SELECT MIN(first_player.player_id)
-                                    FROM Player AS first_player
-                                    WHERE first_player.game_id = Player.game_id
-                                ) AS demo_first_player_id,
-                                (
-                                    SELECT second_player.player_id
-                                    FROM Player AS second_player
-                                    WHERE second_player.game_id = Player.game_id
-                                    ORDER BY second_player.player_id ASC
+                                    SELECT jail_player.player_id
+                                    FROM Player AS jail_player
+                                    WHERE jail_player.game_id = Player.game_id
+                                    ORDER BY jail_player.player_id ASC
                                     LIMIT 1 OFFSET 1
+                                ) AS demo_jail_player_id,
+                                (
+                                    SELECT MIN(set_owner.player_id)
+                                    FROM Player AS set_owner
+                                    WHERE set_owner.game_id = Player.game_id
                                 ) AS demo_set_owner_player_id,
                                 (
-                                    SELECT first_player.is_in_jail
-                                    FROM Player AS first_player
-                                    WHERE first_player.game_id = Player.game_id
-                                    ORDER BY first_player.player_id ASC
-                                    LIMIT 1
-                                ) AS demo_first_player_is_in_jail,
+                                    SELECT jail_player.is_in_jail
+                                    FROM Player AS jail_player
+                                    WHERE jail_player.game_id = Player.game_id
+                                    ORDER BY jail_player.player_id ASC
+                                    LIMIT 1 OFFSET 1
+                                ) AS demo_jail_player_is_in_jail,
                                 (
-                                    SELECT first_player.times_jailed
-                                    FROM Player AS first_player
-                                    WHERE first_player.game_id = Player.game_id
-                                    ORDER BY first_player.player_id ASC
-                                    LIMIT 1
-                                ) AS demo_first_player_times_jailed,
+                                    SELECT jail_player.times_jailed
+                                    FROM Player AS jail_player
+                                    WHERE jail_player.game_id = Player.game_id
+                                    ORDER BY jail_player.player_id ASC
+                                    LIMIT 1 OFFSET 1
+                                ) AS demo_jail_player_times_jailed,
                                 (
-                                    SELECT first_player.position
-                                    FROM Player AS first_player
-                                    WHERE first_player.game_id = Player.game_id
-                                    ORDER BY first_player.player_id ASC
-                                    LIMIT 1
-                                ) AS demo_first_player_position,
+                                    SELECT jail_player.position
+                                    FROM Player AS jail_player
+                                    WHERE jail_player.game_id = Player.game_id
+                                    ORDER BY jail_player.player_id ASC
+                                    LIMIT 1 OFFSET 1
+                                ) AS demo_jail_player_position,
                                 (
                                     SELECT COUNT(*)
                                     FROM Property AS red_property
@@ -800,11 +800,9 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                       ON red_property.property_id =
                                          red_ownership.property_id
                                     WHERE red_ownership.player_id = (
-                                        SELECT second_player.player_id
-                                        FROM Player AS second_player
-                                        WHERE second_player.game_id = Player.game_id
-                                        ORDER BY second_player.player_id ASC
-                                        LIMIT 1 OFFSET 1
+                                        SELECT MIN(set_owner.player_id)
+                                        FROM Player AS set_owner
+                                        WHERE set_owner.game_id = Player.game_id
                                     )
                                       AND red_property.color_group = (
                                           SELECT anchor.color_group
@@ -819,11 +817,9 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                       ON red_property.property_id =
                                          red_building.property_id
                                     WHERE red_building.player_id = (
-                                        SELECT second_player.player_id
-                                        FROM Player AS second_player
-                                        WHERE second_player.game_id = Player.game_id
-                                        ORDER BY second_player.player_id ASC
-                                        LIMIT 1 OFFSET 1
+                                        SELECT MIN(set_owner.player_id)
+                                        FROM Player AS set_owner
+                                        WHERE set_owner.game_id = Player.game_id
                                     )
                                       AND red_property.color_group = (
                                           SELECT anchor.color_group
@@ -909,10 +905,10 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                             const wasInJail = Number(player.is_in_jail) === 1;
                             const demoDiceEnabled =
                                 Number(games[0].demo_dice_mode) === 1;
-                            const isDemoFirstPlayer =
+                            const isDemoJailPlayer =
                                 demoDiceEnabled &&
                                 Number(player.player_id) ===
-                                    Number(player.demo_first_player_id);
+                                    Number(player.demo_jail_player_id);
                             const isDemoSetOwner =
                                 demoDiceEnabled &&
                                 Number(player.player_id) ===
@@ -928,13 +924,13 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     demoRedPropertyCount;
                             const demoJailShowcaseActive =
                                 demoDiceEnabled &&
-                                Number(player.demo_first_player_times_jailed) === 1 &&
+                                Number(player.demo_jail_player_times_jailed) === 1 &&
                                 (
                                     Number(
-                                        player.demo_first_player_is_in_jail
+                                        player.demo_jail_player_is_in_jail
                                     ) === 1 ||
                                     Number(
-                                        player.demo_first_player_position
+                                        player.demo_jail_player_position
                                     ) === 20
                                 );
                             let rolledDoubles = false;
@@ -950,7 +946,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                     : rollDice();
 
                                 if (
-                                    isDemoFirstPlayer
+                                    isDemoJailPlayer
                                 ) {
                                     const demoRollIndex = Number(
                                         player.consecutive_doubles
@@ -1038,7 +1034,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                 }
                                 if (
                                     isDemoSetOwner &&
-                                    Number(player.demo_first_player_times_jailed) === 1
+                                    Number(player.demo_jail_player_times_jailed) === 1
                                 ) {
                                     const currentPosition = Number(player.position);
                                     const redOwnedCount = Number(
@@ -1048,8 +1044,8 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
 
                                     if (
                                         demoRedSetReady &&
-                                        Number(player.demo_first_player_is_in_jail) === 0 &&
-                                        Number(player.demo_first_player_position) === 20
+                                        Number(player.demo_jail_player_is_in_jail) === 0 &&
+                                        Number(player.demo_jail_player_position) === 20
                                     ) {
                                         ownerShowcaseDice = [1, 2];
                                     } else if (redOwnedCount === 0) {
@@ -1089,7 +1085,7 @@ function handleGameMovementRequest(req, res, { db, getSession, sendJson, readJso
                                 const demoRollTarget =
                                     (Number(player.position) + dice.total) % 40;
                                 const wouldSendAnotherPlayerToJail =
-                                    !isDemoFirstPlayer &&
+                                    !isDemoJailPlayer &&
                                     (
                                         DEMO_DICE_JAIL_UNSAFE_SPACES.has(
                                             demoRollTarget

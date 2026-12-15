@@ -269,7 +269,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                  FROM Player
                                  WHERE game_id = ?
                                  ORDER BY player_id ASC
-                                 LIMIT 1 OFFSET 1`,
+                                 LIMIT 1`,
                                 [gameId]
                             );
                             if (demoSetOwners.length !== 1) {
@@ -1058,7 +1058,7 @@ function handleGameLobbyRequest(req, res, { db, getSession, sendJson, readJsonBo
                                          FROM Player
                                          WHERE game_id = ?
                                          ORDER BY player_id ASC
-                                         LIMIT 1 OFFSET 1`,
+                                         LIMIT 1`,
                                         [gameId],
                                         (demoOwnerErr, demoOwners) => {
                                             if (
